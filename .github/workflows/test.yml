@@ -12,7 +12,7 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
-      - name: Check out rattle-http
+      - name: Check out rattle-framework-http
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Check that we put no copyright notice of our own on anything
@@ -36,12 +36,12 @@ jobs:
 
       # Libraries are pinned to commits on their main branches. Move them all
       # together with ../rattle-framework/scripts/pins.py update.
-      - name: Check out rattle-base
+      - name: Check out rattle-framework-base
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          repository: jtrefry/rattle-base
+          repository: jtrefry/rattle-framework-base
           ref: 84a1e1347095d6d0e53de8f77291ebbcbdc37283
-          path: rattle-base
+          path: rattle-framework-base
 
       - name: Install Bazelisk
         env:
@@ -60,14 +60,14 @@ jobs:
         run: |
           mkdir -p rattle-src/rattle/build
           curl -fsSL -o rattle-src/rattle/build/rattle \
-            https://github.com/jtrefry/rattle-tiny-api/releases/download/rattle-3237c14/rattle
+            https://github.com/jtrefry/rattle-framework-api/releases/download/rattle-3237c14/rattle
           echo "${COMPILER_SHA256}  rattle-src/rattle/build/rattle" | sha256sum -c
           chmod +x rattle-src/rattle/build/rattle
 
       - name: Lay out sibling clones
         run: |
           mv rattle-src ../rattle
-          mv rattle-base ../
+          mv rattle-framework-base ../
 
       - name: Test
         run: bazel test //... --test_output=errors
