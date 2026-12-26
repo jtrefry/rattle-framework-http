@@ -13,5 +13,5 @@ bazel_dep(name = "rattle_framework_base")
 
 local_path_override(
     module_name = "rattle_framework_base",
-    path = "../rattle-base",
+    path = "../rattle-framework-base",
 )

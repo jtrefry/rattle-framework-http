@@ -1,15 +1,15 @@
 <p align="center">
-  <img src="docs/brand/banner.jpg" width="100%" alt="rattle-http: HTTP/1.1 for Rattle. Proved never to panic. The picture is of Stormcaller, a red and blue rattlesnake in a thunderstorm.">
+  <img src="docs/brand/banner.jpg" width="100%" alt="rattle-framework-http: HTTP/1.1 for Rattle. Proven never to panic. The picture is of Stormcaller, a red and blue rattlesnake in a thunderstorm.">
 </p>
 
-<h1 align="center">rattle-http</h1>
+<h1 align="center">rattle-framework-http</h1>
 
 <p align="center">
   <b>Reads and writes HTTP in <a href="https://github.com/anthropics/rattle">Rattle</a>, and is proven never to panic.</b>
 </p>
 
 <p align="center">
-  <a href="https://github.com/jtrefry/rattle-http/actions/workflows/test.yml"><img src="https://github.com/jtrefry/rattle-http/actions/workflows/test.yml/badge.svg?branch=main" alt="Tests"></a>
+  <a href="https://github.com/jtrefry/rattle-framework-http/actions/workflows/test.yml"><img src="https://github.com/jtrefry/rattle-framework-http/actions/workflows/test.yml/badge.svg?branch=main" alt="Tests"></a>
   <img src="https://img.shields.io/badge/never_panics-proved-12a071" alt="Never panics: proved">
   <img src="https://img.shields.io/badge/status-research_preview-orange" alt="Status: research preview">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
@@ -23,9 +23,9 @@
 
 HTTP is the language that browsers and servers speak. This library reads and writes it: requests, responses, headers and cookies. It has a client too, for calling other servers.
 
-It does not decide what to answer. That is the job of a server such as [rattle-axum](https://github.com/jtrefry/rattle-axum), which is built on top of it.
+It does not decide what to answer. That is the job of a server such as [rattle-framework-axum](https://github.com/jtrefry/rattle-framework-axum), which is built on top of it.
 
-**Building an app?** Start with a framework: [rattle-web](https://github.com/jtrefry/rattle-web) for websites, or [rattle-tiny-api](https://github.com/jtrefry/rattle-tiny-api) for JSON APIs. This library is one of the parts they are built from, and you can also use it on its own.
+**Building an app?** Start with a framework: [rattle-framework-web](https://github.com/jtrefry/rattle-framework-web) for websites, or [rattle-framework-api](https://github.com/jtrefry/rattle-framework-api) for JSON APIs. This library is one of the parts they are built from, and you can also use it on its own.
 
 ## Why it is built this way
 
@@ -80,7 +80,7 @@ fn main() -> ExitCode {
 }
 ```
 
-It answers one visitor at a time, to keep the example short. For a real server, use [rattle-axum](https://github.com/jtrefry/rattle-axum). CI builds this program on every change, and the compiler proves that it cannot panic.
+It answers one visitor at a time, to keep the example short. For a real server, use [rattle-framework-axum](https://github.com/jtrefry/rattle-framework-axum). CI builds this program on every change, and the compiler proves that it cannot panic.
 
 ## What is included
 
@@ -97,7 +97,7 @@ It answers one visitor at a time, to keep the example short. For a real server, 
 | `Wire`, `Buffered` | A connection, and a reader for it. In tests, the connection can be a piece of memory |
 | `Transport` | The trait to implement for another kind of connection, such as TLS in the future. Use it with `Client::send_over` |
 
-The names follow Rust's [`http`](https://docs.rs/http) and [`hyper`](https://docs.rs/hyper). The locks, threads and clocks of [rattle-base](https://github.com/jtrefry/rattle-base) are available here under the same names.
+The names follow Rust's [`http`](https://docs.rs/http) and [`hyper`](https://docs.rs/hyper). The locks, threads and clocks of [rattle-framework-base](https://github.com/jtrefry/rattle-framework-base) are available here under the same names.
 
 ## What it protects you from
 
@@ -124,7 +124,7 @@ parts.finish()?;
 
 ## Use a connection for something else
 
-After a `101` response, a connection no longer speaks HTTP. Keep using the same `Buffered` reader, because it may already have received the first bytes that follow. [rattle-websocket](https://github.com/jtrefry/rattle-websocket) works this way.
+After a `101` response, a connection no longer speaks HTTP. Keep using the same `Buffered` reader, because it may already have received the first bytes that follow. [rattle-framework-websocket](https://github.com/jtrefry/rattle-framework-websocket) works this way.
 
 ## Add it to your app
 
@@ -142,11 +142,11 @@ If you set up your app by hand, add this to `MODULE.bazel`, and add `@rattle_fra
 bazel_dep(name = "rattle_framework_http")
 local_path_override(
     module_name = "rattle_framework_http",
-    path = "../rattle-http",
+    path = "../rattle-framework-http",
 )
 ```
 
-Rattle does not have a package registry yet, so your app has to list the folder of every library it uses. Add entries for `rattle-base` in the same way.
+Rattle does not have a package registry yet, so your app has to list the folder of every library it uses. Add entries for `rattle-framework-base` in the same way.
 
 ## Run the example yourself
 
@@ -156,11 +156,11 @@ You need x86-64 Linux, `git`, `curl`, and [Bazelisk](https://github.com/bazelbui
 mkdir rattle-dev && cd rattle-dev
 git clone https://github.com/anthropics/rattle
 git -C rattle checkout 3237c1496bb7566637d2bacf51c67d8c984d4e56
-for name in base http; do git clone https://github.com/jtrefry/rattle-$name; done
+for name in base http; do git clone https://github.com/jtrefry/rattle-framework-$name; done
 
 # Download the compiler, so that you do not have to build it
 mkdir -p rattle/rattle/build
-curl -fsSL -o rattle/rattle/build/rattle https://github.com/jtrefry/rattle-tiny-api/releases/download/rattle-3237c14/rattle
+curl -fsSL -o rattle/rattle/build/rattle https://github.com/jtrefry/rattle-framework-api/releases/download/rattle-3237c14/rattle
 echo "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0  rattle/rattle/build/rattle" | sha256sum -c
 chmod +x rattle/rattle/build/rattle
 ```
@@ -168,7 +168,7 @@ chmod +x rattle/rattle/build/rattle
 Then run the program above, and open <http://127.0.0.1:3000>:
 
 ```sh
-cd rattle-http
+cd rattle-framework-http
 bazel run //:hello
 ```
 
