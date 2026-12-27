@@ -45,13 +45,19 @@ rattle_library(
     deps = DEPS,
 )
 
-# The program in README.md.
-rattle_binary(
-    name = "hello",
-    root = "examples/hello.rt",
-    srcs = ["examples/hello.rt"],
-    deps = [
-        ":http",
-        "@rattle//library/std",
-    ],
-)
+# The programs in README.md.
+[
+    rattle_binary(
+        name = name,
+        root = "examples/" + name + ".rt",
+        srcs = ["examples/" + name + ".rt"],
+        deps = [
+            ":http",
+            "@rattle//library/std",
+        ],
+    )
+    for name in [
+        "hello",
+        "parts",
+    ]
+]

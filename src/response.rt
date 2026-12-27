@@ -104,4 +104,11 @@ mod tests {
         *response.status_mut() = StatusCode::CREATED;
         assert_eq!(response.status(), StatusCode::CREATED);
     }
+
+    #[test]
+    fn a_header_that_would_add_a_line_is_not_set() {
+        let mut response = Response::new(StatusCode::OK, b"ok");
+        response.set_header("Location", "/a\r\nSet-Cookie: sid=x");
+        assert_eq!(response.headers().get("location"), None);
+    }
 }

@@ -191,4 +191,58 @@ mod tests {
         let response = read_response(&mut cursor, &Limits::new()).unwrap();
         assert_eq!(response.body(), b"ok");
     }
+
+    #[test]
+    fn a_response_without_a_length_ends_when_the_connection_does() {
+        let bytes = [b"HTTP/1.1 200 OK\r\n\r\n".as_slice(), &[b'x'; 20_000]].concat();
+        let read = |most| read_response(&mut Buffered::new(Wire::memory(bytes.clone())), &Limits::with_caps(1024, most));
+        assert_eq!(read(20_000).unwrap().body(), &[b'x'; 20_000]);
+        assert_eq!(read(19_999).unwrap_err().status_code(), 413);
+    }
+
+    #[test]
+    fn limits_are_exact() {
+        let request = b"POST /a HTTP/1.1\r\nHost: a\r\nContent-Length: 6\r\n\r\nabcdef";
+        let response = b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nabcdef";
+        let status = |head, body| {
+            let limits = Limits::with_caps(head, body);
+            let asked = read_request(&mut Buffered::new(Wire::memory(request.as_slice())), &limits);
+            let answered = read_response(&mut Buffered::new(Wire::memory(response.as_slice())), &limits);
+            (asked.map_or_else(|error| error.status_code(), |_| 200), answered.map_or_else(|error| error.status_code(), |_| 200))
+        };
+        assert_eq!(status(request.len() - 6, 6), (200, 200));
+        assert_eq!(status(request.len() - 7, 6), (413, 200));
+        assert_eq!(status(response.len() - 7, 6), (413, 413));
+        assert_eq!(status(1024, 5), (413, 413));
+    }
+
+    /// Each byte comes in time, but all of them take too long.
+    #[test]
+    fn a_whole_request_has_a_time_limit() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            while stream.write_all(b"G").is_ok() {
+                thread::sleep(Duration::from_millis(30));
+            }
+        });
+        let mut wire = Wire::new(TcpStream::connect(("127.0.0.1", port)).unwrap());
+        wire.finish_within(Duration::from_millis(200));
+        let started = std::time::Instant::now();
+        assert_eq!(read_request(&mut Buffered::new(wire), &Limits::new()).unwrap_err().status_code(), 408);
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_quiet_connection_has_a_time_limit() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        for limit in [Wire::finish_within as fn(&mut Wire, Duration), |wire, wait| wire.idle_at_most(wait).unwrap()] {
+            let mut wire = Wire::new(TcpStream::connect(listener.local_addr().unwrap()).unwrap());
+            limit(&mut wire, Duration::from_millis(100));
+            let started = std::time::Instant::now();
+            assert_eq!(read_request(&mut Buffered::new(wire), &Limits::new()).unwrap_err().status_code(), 408);
+            assert!(started.elapsed() < Duration::from_secs(5));
+        }
+    }
 }

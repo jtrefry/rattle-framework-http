@@ -122,4 +122,20 @@ mod tests {
         assert_eq!(headers.get("Host"), Some("b"));
         assert_eq!(headers.len(), 1);
     }
+
+    /// Whoever could put a line break in a header could add headers, and a body.
+    #[test]
+    fn nothing_can_add_a_line() {
+        let mut headers = HeaderMap::new();
+        for value in ["a\r\nSet-Cookie: sid=x", "a\nb", "a\rb", "a\0b", "\u{7f}"] {
+            assert!(headers.append("X-A", value).is_err(), "{value:?}");
+            assert!(headers.insert("X-A", value).is_err(), "{value:?}");
+        }
+        for name in ["", "X A", "X-A:", "X-A\r\nX-B", "X-\u{e9}", "\u{7f}"] {
+            assert!(headers.append(name, "a").is_err(), "{name:?}");
+        }
+        assert!(headers.is_empty());
+        headers.append("X-0_a.9!#$%&'*+^`|~", "a\tb \u{e9}").unwrap();
+        assert_eq!((headers.len(), headers.is_empty()), (1, false));
+    }
 }

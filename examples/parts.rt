@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MIT
+
+//! The sample in README.md that sends a response in parts. The second part
+//! comes a second after the first.
+
+#![dialect(Rust)]
+#![never_panics]
+
+use std::io;
+use std::net::TcpListener;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use http::{pause, read_request, Buffered, ChunkWriter, Framing, Limits, Response, StatusCode, Wire};
+
+/// What takes long.
+fn slow_section() -> String {
+    pause(Duration::from_secs(1));
+    "<p>and here is the rest</p>\n".to_string()
+}
+
+fn answer(wire: Wire) -> io::Result<()> {
+    let shell = "<h1>This is here already</h1>\n";
+    let mut head = Response::new(StatusCode::OK, Vec::new());
+    head.set_header("content-type", "text/html; charset=utf-8");
+    head.set_header("connection", "close");
+    let mut parts = ChunkWriter::start(wire, &head, Framing::Chunked)?;
+    parts.send(shell.as_bytes())?;
+    parts.send(slow_section().as_bytes())?;
+    parts.finish()?;
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let Ok(listener) = TcpListener::bind("127.0.0.1:3000") else {
+        http::log("port 3000 is taken");
+        return ExitCode::FAILURE;
+    };
+    loop {
+        let Ok((stream, _)) = listener.accept() else { continue };
+        let mut reader = Buffered::new(Wire::new(stream));
+        let Ok(writer) = reader.source().writer() else { continue };
+        reader.source_mut().finish_within(Duration::from_secs(5));
+        if read_request(&mut reader, &Limits::new()).is_ok() {
+            // If it breaks off, the connection closes and the browser knows.
+            let _ = answer(writer);
+        }
+    }
+}

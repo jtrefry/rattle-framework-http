@@ -182,4 +182,11 @@ mod tests {
         let cookie = SetCookie::new("sid; Domain=evil", "v; Max-Age=999\r\nX: y");
         assert_eq!(cookie.to_header_value(), "sidDomainevil=vMax-Age=999X:y; Path=/; HttpOnly; Secure; SameSite=Lax");
     }
+
+    #[test]
+    fn a_path_cannot_add_attributes() {
+        let cookie = SetCookie::new("sid", "1").path("/a; Domain=evil.test\r\nX: y");
+        let set = cookie.to_header_value();
+        assert!(!set.contains("; Domain") && !set.contains(['\r', '\n']), "{set}");
+    }
 }
