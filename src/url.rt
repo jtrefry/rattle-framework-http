@@ -124,7 +124,7 @@ mod tests {
         for bad in [
             "ftp://a.test", "//a.test", "http://", "https:///x", "http://a.test\r\nX-Evil: 1/", "http://a.test?x=1",
             "http://me@a.test", "http://a b.test/", "http://a.test:99999", "http://a.test/b c", "http://a.test/\u{7f}",
-            "http://a.test/\r\nX-Evil: 1", "http://a.test:8x/", "http://:80/",
+            "http://a.test/\r\nX-Evil: 1", "http://a.test:8x/", "http://a.test:+80/", "http://:80/",
         ] {
             assert!(Url::parse(bad).is_err(), "{bad:?}");
         }

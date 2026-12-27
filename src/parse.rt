@@ -213,6 +213,17 @@ mod tests {
     }
 
     #[test]
+    fn a_head_and_a_body_may_be_as_long_as_the_limits() {
+        let request = b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 4\r\n\r\n";
+        let response = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n";
+        for (head, body, fits) in [(0, 0, true), (1, 0, false), (0, 1, false)] {
+            let limits = |length: usize| Limits { max_header_bytes: length - head, max_body_bytes: 4 - body };
+            assert_eq!(parse_request(request, b"body", &limits(request.len())).is_ok(), fits, "{head} {body}");
+            assert_eq!(parse_response(response, b"body", &limits(response.len())).is_ok(), fits, "{head} {body}");
+        }
+    }
+
+    #[test]
     fn rejects_oversized_headers() {
         let limits = Limits {
             max_header_bytes: 8,
