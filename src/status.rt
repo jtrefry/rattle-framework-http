@@ -124,4 +124,36 @@ mod tests {
         assert_eq!(StatusCode::from_u16(409).unwrap().reason(), "Conflict");
         assert_eq!(StatusCode::from_u16(299).unwrap().reason(), "");
     }
+
+    #[test]
+    fn each_status_has_its_number_and_reason() {
+        for (status, code, reason) in [
+            (StatusCode::SWITCHING_PROTOCOLS, 101, "Switching Protocols"),
+            (StatusCode::OK, 200, "OK"),
+            (StatusCode::CREATED, 201, "Created"),
+            (StatusCode::NO_CONTENT, 204, "No Content"),
+            (StatusCode::SEE_OTHER, 303, "See Other"),
+            (StatusCode::NOT_MODIFIED, 304, "Not Modified"),
+            (StatusCode::BAD_REQUEST, 400, "Bad Request"),
+            (StatusCode::UNAUTHORIZED, 401, "Unauthorized"),
+            (StatusCode::FORBIDDEN, 403, "Forbidden"),
+            (StatusCode::NOT_FOUND, 404, "Not Found"),
+            (StatusCode::METHOD_NOT_ALLOWED, 405, "Method Not Allowed"),
+            (StatusCode::REQUEST_TIMEOUT, 408, "Request Timeout"),
+            (StatusCode::CONFLICT, 409, "Conflict"),
+            (StatusCode::PAYLOAD_TOO_LARGE, 413, "Payload Too Large"),
+            (StatusCode::UNSUPPORTED_MEDIA_TYPE, 415, "Unsupported Media Type"),
+            (StatusCode::UNPROCESSABLE_ENTITY, 422, "Unprocessable Content"),
+            (StatusCode::UPGRADE_REQUIRED, 426, "Upgrade Required"),
+            (StatusCode::INTERNAL_SERVER_ERROR, 500, "Internal Server Error"),
+            (StatusCode::BAD_GATEWAY, 502, "Bad Gateway"),
+            (StatusCode::SERVICE_UNAVAILABLE, 503, "Service Unavailable"),
+            (StatusCode::GATEWAY_TIMEOUT, 504, "Gateway Timeout"),
+        ] {
+            assert_eq!((status.as_u16(), status.reason()), (code, reason));
+        }
+        for (code, reason) in [(202, "Accepted"), (301, "Moved Permanently"), (302, "Found"), (429, "Too Many Requests")] {
+            assert_eq!(StatusCode::from_u16(code).unwrap().reason(), reason);
+        }
+    }
 }

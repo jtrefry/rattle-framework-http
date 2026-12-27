@@ -213,6 +213,17 @@ mod tests {
     }
 
     #[test]
+    fn a_head_and_a_body_may_be_as_long_as_the_limits() {
+        let request = b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 4\r\n\r\n";
+        let response = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n";
+        for (head, body, fits) in [(0, 0, true), (1, 0, false), (0, 1, false)] {
+            let limits = |length: usize| Limits { max_header_bytes: length - head, max_body_bytes: 4 - body };
+            assert_eq!(parse_request(request, b"body", &limits(request.len())).is_ok(), fits, "{head} {body}");
+            assert_eq!(parse_response(response, b"body", &limits(response.len())).is_ok(), fits, "{head} {body}");
+        }
+    }
+
+    #[test]
     fn rejects_oversized_headers() {
         let limits = Limits {
             max_header_bytes: 8,
@@ -224,15 +235,42 @@ mod tests {
         ));
     }
 
+    /// If a proxy and this server disagree about where a body ends, a stranger
+    /// can hide a second request in it. So each reason is checked by name: an
+    /// error for another reason would hide that a check is gone.
     #[test]
     fn rejects_ambiguous_framing() {
-        let limits = Limits::new();
-        let signed = b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: +2\r\n\r\n";
-        assert!(parse_request(signed, b"ok", &limits).is_err());
-        let twice = b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\nContent-Length: 0\r\n\r\n";
-        assert!(parse_request(twice, b"ok", &limits).is_err());
-        let spaced = b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length : 2\r\n\r\n";
-        assert!(parse_request(spaced, b"ok", &limits).is_err());
+        let head = |lines: &str| parse_request_head(format!("POST / HTTP/1.1\r\nHost: a\r\n{lines}\r\n\r\n").as_bytes());
+        assert_eq!(head("Content-Length: 2").unwrap().content_length, 2);
+        assert_eq!(head("Content-Length: 2\r\ncontent-length: 2").unwrap().content_length, 2);
+        for (lines, why) in [
+            ("Content-Length: 2\r\nContent-Length: 0", "conflicting Content-Length"),
+            ("Content-Length: 0\r\ncontent-length: 2", "conflicting Content-Length"),
+            ("Content-Length: +2", "invalid Content-Length"),
+            ("Content-Length: 2, 2", "invalid Content-Length"),
+            ("Content-Length:", "invalid Content-Length"),
+            ("Content-Length: 99999999999999999999999", "invalid Content-Length"),
+            ("Transfer-Encoding: chunked", "transfer-encoding is unsupported"),
+            ("transfer-encoding: identity", "transfer-encoding is unsupported"),
+            ("Content-Length: 2\r\nTransfer-Encoding: chunked", "transfer-encoding is unsupported"),
+            ("Content-Length : 2", "invalid header name"),
+            ("X-A: b\r\n Content-Length: 2", "invalid header name"),
+            ("X-A: b\u{1}c", "invalid header value"),
+            ("X-A: b\nX-B: c", "invalid header value"),
+            ("X-A", "header missing colon"),
+        ] {
+            let error = head(lines).err().map(|error| error.to_string());
+            assert_eq!(error, Some(format!("malformed HTTP: {why}")), "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn a_response_is_read_as_strictly() {
+        for lines in ["Transfer-Encoding: chunked", "Content-Length: 2\r\nContent-Length: 0"] {
+            assert!(parse_response_head(format!("HTTP/1.1 200 OK\r\n{lines}\r\n\r\n").as_bytes()).is_err(), "{lines}");
+        }
+        let plain = parse_response_head(b"HTTP/1.1 404 No Such Page\r\n\r\n").unwrap();
+        assert_eq!((plain.response.status().as_u16(), plain.content_length), (404, None));
     }
 
     #[test]

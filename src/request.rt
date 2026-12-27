@@ -142,4 +142,20 @@ mod tests {
         request.set_header("X-Request-Id", "def");
         assert_eq!(request.headers().get("x-request-id"), Some("def"));
     }
+
+    #[test]
+    fn older_clients_keep_a_connection_only_if_they_ask() {
+        let ask = |version, name: &str, value: &str| {
+            let mut headers = HeaderMap::new();
+            headers.append(name, value).unwrap();
+            Request::new(Method::Get, Uri::parse("/").unwrap(), version, headers, Vec::new())
+        };
+        assert!(!ask(Version::Http10, "X-A", "b").keep_alive());
+        assert!(ask(Version::Http10, "Connection", "Keep-Alive").keep_alive());
+        // And only a newer one can wait for `100 Continue`.
+        assert!(ask(Version::Http11, "Expect", "100-continue").waits_to_send());
+        assert!(!ask(Version::Http10, "Expect", "100-continue").waits_to_send());
+        assert!(!ask(Version::Http11, "Expect", "something").waits_to_send());
+        assert!(!ask(Version::Http11, "X-A", "b").waits_to_send());
+    }
 }

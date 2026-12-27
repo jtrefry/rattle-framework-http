@@ -254,4 +254,26 @@ mod tests {
         assert_eq!(parsed.uri().path(), "/health");
         assert_eq!(parsed.method(), &Method::Get);
     }
+
+    #[test]
+    fn a_long_body_follows_its_headers() {
+        for length in [SMALL_BODY, SMALL_BODY + 1] {
+            let mut out = Wire::memory("");
+            write_response(&mut out, &Response::new(StatusCode::OK, vec![b'x'; length])).unwrap();
+            let sent = out.written();
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n");
+            assert!(sent.starts_with(head.as_bytes()));
+            assert_eq!(sent.len(), head.len() + length);
+        }
+    }
+
+    #[test]
+    fn a_length_is_never_written_twice() {
+        let mut response = Response::new(StatusCode::OK, b"ok");
+        response.set_header("content-length", "2");
+        let mut out = Wire::memory("");
+        write_response(&mut out, &response).unwrap();
+        let text = String::from_utf8(out.written()).unwrap().to_lowercase();
+        assert_eq!(text.matches("content-length").count(), 1, "{text}");
+    }
 }
