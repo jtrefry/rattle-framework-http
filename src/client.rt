@@ -9,7 +9,7 @@ use crate::buffered::Buffered;
 use crate::error::Error;
 use crate::limits::Limits;
 use crate::method::Method;
-use crate::read::read_response;
+use crate::read::read_answer;
 use crate::request::Request;
 use crate::response::Response;
 use crate::uri::Uri;
@@ -98,7 +98,7 @@ impl Client {
             return Err(Error::malformed("https over a connection that is not secure"));
         }
         let mut request = Request::new(
-            method,
+            method.clone(),
             Uri::parse(url.target())?,
             Version::Http11,
             headers.clone(),
@@ -108,7 +108,7 @@ impl Client {
         request.set_header("Connection", "close");
         write_request(&mut connection, &request)?;
         let mut reader = Buffered::new(connection);
-        read_response(&mut reader, &self.limits)
+        read_answer(&mut reader, &self.limits, &method)
     }
 }
 
@@ -211,6 +211,20 @@ mod tests {
         assert!(text.starts_with("POST /a HTTP/1.1\r\n") && text.ends_with("\r\n\r\nhi"), "{text}");
         assert!(text.contains("Host: example.test\r\n") && text.contains("Connection: close\r\n"), "{text}");
         assert_eq!(call(false, "http://example.test/a").unwrap().status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn an_answer_that_has_no_body_is_complete_without_one() {
+        let call = |method, answer: &str| {
+            let tunnel = Tunnel { secure: false, answer: answer.as_bytes().to_vec(), sent: std::sync::Arc::default() };
+            Client::new().send_over(tunnel, method, "http://example.test/a", &HeaderMap::new(), b"")
+        };
+        let head = call(Method::Head, "HTTP/1.1 200 OK\r\nContent-Length: 1234\r\n\r\n").unwrap();
+        assert_eq!((head.status(), head.headers().get("content-length"), head.body().len()), (StatusCode::OK, Some("1234"), 0));
+        let same = call(Method::Get, "HTTP/1.1 304 Not Modified\r\nContent-Length: 1234\r\n\r\n").unwrap();
+        assert_eq!((same.status(), same.body().len()), (StatusCode::NOT_MODIFIED, 0));
+        // Any other answer that ends early is still an error.
+        assert!(call(Method::Get, "HTTP/1.1 200 OK\r\nContent-Length: 1234\r\n\r\n").is_err());
     }
 
     /// A peer that takes a connection and then does nothing.

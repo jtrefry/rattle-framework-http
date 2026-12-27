@@ -6,6 +6,7 @@ use crate::buffered::Buffered;
 use crate::wire::Transport;
 use crate::error::Error;
 use crate::limits::Limits;
+use crate::method::Method;
 use crate::parse::{parse_request_head, parse_response_head};
 use crate::request::Request;
 use crate::response::Response;
@@ -40,8 +41,18 @@ pub fn read_request_body<T: Transport>(reader: &mut Buffered<T>, request: Reques
 
 /// Read one response from `reader`, honoring `limits`.
 pub fn read_response<T: Transport>(reader: &mut Buffered<T>, limits: &Limits) -> Result<Response, Error> {
+    read_answer(reader, limits, &Method::Get)
+}
+
+/// [`read_response`], for a request that was sent with `method`.
+pub(crate) fn read_answer<T: Transport>(reader: &mut Buffered<T>, limits: &Limits, method: &Method) -> Result<Response, Error> {
     let head = read_head(reader, limits.max_header_bytes)?;
     let parsed = parse_response_head(&head)?;
+    // These end after the headers. A Content-Length only says how long the body
+    // would have been.
+    if *method == Method::Head || matches!(parsed.response.status().as_u16(), 204 | 304) {
+        return Ok(parsed.response);
+    }
     let body = match parsed.content_length {
         Some(length) => {
             if length > limits.max_body_bytes {
