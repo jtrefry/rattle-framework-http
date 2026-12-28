@@ -20,7 +20,8 @@ enum Length {
     /// No length. The body ends when the connection closes. Caller length
     /// headers are dropped.
     UntilClose,
-    /// No body at all, as for `101`. Caller length headers are dropped.
+    /// No body at all, as for `101` and `204`. Caller length headers are
+    /// dropped, and so is a body.
     None,
 }
 
@@ -29,7 +30,10 @@ const SMALL_BODY: usize = 16 * 1024;
 
 /// Write `response` to `writer`, adding Content-Length when it is missing.
 pub fn write_response(writer: &mut Wire, response: &Response) -> io::Result<()> {
-    send(writer, response_head(response, response_length(response)), response.body())
+    let length = response_length(response);
+    // The reader expects no body here, and would take one for the next answer.
+    let body = if matches!(length, Length::None) { &[] } else { response.body() };
+    send(writer, response_head(response, length), body)
 }
 
 /// Write the status line and headers of `response`, but not the body. Used to
@@ -55,12 +59,13 @@ fn send<T: Transport>(writer: &mut T, mut head: Vec<u8>, body: &[u8]) -> io::Res
     writer.write(body)
 }
 
-/// A `1xx` response has no body and must not say `Content-Length`.
+/// A `1xx` or `204` response has no body and must not say `Content-Length`. A
+/// `304` has none either, and a length there would be that of the page that the
+/// browser has already, which nobody here knows.
 fn response_length(response: &Response) -> Length {
-    if response.status().as_u16() < 200 {
-        Length::None
-    } else {
-        Length::Fixed(response.body().len())
+    match response.status().as_u16() {
+        0..=199 | 204 | 304 => Length::None,
+        _ => Length::Fixed(response.body().len()),
     }
 }
 
@@ -166,6 +171,26 @@ mod tests {
         assert!(text.contains("Upgrade: websocket\r\n"));
         assert!(!text.contains("Content-Length"));
         assert!(text.ends_with("\r\n\r\n"));
+    }
+
+    #[test]
+    fn answers_that_cannot_have_a_body_say_no_length() {
+        for status in [StatusCode::NO_CONTENT, StatusCode::NOT_MODIFIED] {
+            let mut response = Response::new(status, b"lost");
+            response.set_header("Content-Length", "4");
+            response.set_header("ETag", "\"a\"");
+            let (mut whole, mut head) = (Wire::memory(""), Wire::memory(""));
+            write_response(&mut whole, &response).unwrap();
+            write_response_head(&mut head, &response).unwrap();
+            let text = String::from_utf8(whole.written()).unwrap();
+            assert!(text.contains("ETag: \"a\"\r\n") && !text.contains("Content-Length"), "{text}");
+            assert!(text.ends_with("\r\n\r\n"), "{text}");
+            assert_eq!(head.written(), whole.written());
+        }
+        // Any other answer without a body has to say so.
+        let mut out = Wire::memory("");
+        write_response(&mut out, &Response::new(StatusCode::OK, Vec::new())).unwrap();
+        assert!(String::from_utf8(out.written()).unwrap().contains("Content-Length: 0\r\n"));
     }
 
     #[test]
