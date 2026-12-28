@@ -12,6 +12,7 @@
 - **An answer that can't have a body gets no length and no body,** such as `204` and `304`. Test the bytes that are sent, not only the `Response`.
 - A host can have several addresses. Try each of them, all within one time limit. A test has a first address where nobody listens.
 - A number that is only valid within limits has a contract for both answers: when it is taken, and when it is refused. `StatusCode::from_u16` is the model.
+- **A header that decides where a request goes, or where it ends, is refused if it is there twice.** Two programs that each use another one would not agree.
 - Write unit tests and IO tests. A change is done when `bazel test` passes.
 - Point the README at [rattle-framework-api](https://github.com/jtrefry/rattle-framework-api).
 - Local Bazel builds use sibling clones under the parent folder. Publish with a git tag.
