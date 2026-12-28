@@ -53,8 +53,10 @@ impl StatusCode {
     pub const GATEWAY_TIMEOUT: StatusCode = StatusCode(504);
 
     /// Build a status from a code in 100..=599.
-    pub fn from_u16(code: u16) -> Result<StatusCode, Error> {
-        if (100..=599).contains(&code) {
+    pub fn from_u16(code: u16) -> Result<StatusCode, Error>
+        ensures { elim result [ Ok status ↦ (status.field-0 ≡ code) × 100 ≤ code × code ≤ 599 | Err _ ↦ 100 ≤ code → 599 < code ] }
+    {
+        if 100 <= code && code <= 599 {
             Ok(StatusCode(code))
         } else {
             Err(Error::malformed("status code out of range"))
@@ -62,7 +64,9 @@ impl StatusCode {
     }
 
     /// Numeric code.
-    pub fn as_u16(self) -> u16 {
+    pub fn as_u16(self) -> u16
+        ensures { result ≡ self.field-0 }
+    {
         self.0
     }
 
