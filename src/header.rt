@@ -12,7 +12,9 @@ pub struct HeaderMap {
 
 impl HeaderMap {
     /// Empty header map.
-    pub fn new() -> HeaderMap {
+    pub fn new() -> HeaderMap
+        ensures { result.entries ≡ [] }
+    {
         HeaderMap {
             entries: Vec::new(),
         }
@@ -52,12 +54,16 @@ impl HeaderMap {
     }
 
     /// Number of header lines.
-    pub fn len(&self) -> usize {
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.entries }
+    {
         self.entries.len()
     }
 
     /// True when there are no headers.
-    pub fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ true ↔ self.now.entries ≡ [] }
+    {
         self.entries.is_empty()
     }
 }

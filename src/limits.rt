@@ -18,7 +18,9 @@ impl Limits {
     }
 
     /// Caps chosen by the caller.
-    pub fn with_caps(max_header_bytes: usize, max_body_bytes: usize) -> Limits {
+    pub fn with_caps(max_header_bytes: usize, max_body_bytes: usize) -> Limits
+        ensures { (result.max_header_bytes ≡ max_header_bytes) × (result.max_body_bytes ≡ max_body_bytes) }
+    {
         Limits {
             max_header_bytes,
             max_body_bytes,

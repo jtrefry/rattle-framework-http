@@ -43,17 +43,23 @@ impl Url {
     }
 
     /// Whether it starts with `https://`.
-    pub fn is_secure(&self) -> bool {
+    pub fn is_secure(&self) -> bool
+        ensures { result ≡ self.now.secure }
+    {
         self.secure
     }
 
     /// Host name or address.
-    pub fn host(&self) -> &str {
+    pub fn host(&self) -> &str
+        ensures { result.now ≡ self.now.host }
+    {
         &self.host
     }
 
     /// TCP port. Defaults to 80, or to 443 for `https`.
-    pub fn port(&self) -> u16 {
+    pub fn port(&self) -> u16
+        ensures { result ≡ self.now.port }
+    {
         self.port
     }
 

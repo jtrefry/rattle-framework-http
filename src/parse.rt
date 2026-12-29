@@ -42,9 +42,7 @@ pub fn parse_request_head(head: &[u8]) -> Result<RequestHead, Error> {
         .ok_or_else(|| Error::malformed("missing request line"))?;
     let (method, uri, version) = parse_request_line(request_line)?;
     let headers = parse_headers(lines)?;
-    if version == Version::Http11 && headers.get("host").is_none() {
-        return Err(Error::malformed("HTTP/1.1 request needs Host"));
-    }
+    check_host(&headers, version)?;
     let content_length = content_length(&headers)?.unwrap_or(0);
     Ok(RequestHead {
         request: Request::new(method, uri, version, headers, Vec::new()),
@@ -155,6 +153,19 @@ fn parse_request_line(line: &str) -> Result<(Method, Uri, Version), Error> {
     Ok((Method::parse(method)?, Uri::parse(target)?, Version::parse(version)?))
 }
 
+/// HTTP/1.1 asks for a Host. No version allows two: a proxy may go by one of
+/// them, and the app by the other.
+fn check_host(headers: &HeaderMap, version: Version) -> Result<(), Error> {
+    let mut hosts = headers.iter().filter(|(name, _)| name.eq_ignore_ascii_case("host"));
+    if hosts.next().is_none() && version == Version::Http11 {
+        return Err(Error::malformed("HTTP/1.1 request needs Host"));
+    }
+    if hosts.next().is_some() {
+        return Err(Error::malformed("more than one Host header"));
+    }
+    Ok(())
+}
+
 /// Content-Length, if present. Only ASCII digits are accepted, and repeated
 /// headers must agree, so a peer cannot frame one body two ways.
 fn content_length(headers: &HeaderMap) -> Result<Option<usize>, Error> {
@@ -210,6 +221,23 @@ mod tests {
     fn rejects_missing_host() {
         let head = b"GET /health HTTP/1.1\r\n\r\n";
         assert!(parse_request(head, b"", &Limits::new()).is_err());
+    }
+
+    #[test]
+    fn a_request_names_one_host() {
+        let refused = |head: &str| parse_request_head(head.as_bytes()).unwrap_err().to_string();
+        for version in ["1.1", "1.0"] {
+            // The same one twice is refused too.
+            for other in ["Host: b", "host: b", "HOST: a", "Host:"] {
+                for lines in [format!("Host: a\r\n{other}"), format!("{other}\r\nX-A: 1\r\nHost: a")] {
+                    let error = refused(&format!("GET / HTTP/{version}\r\n{lines}\r\n\r\n"));
+                    assert!(error.contains("more than one Host header"), "{version} {lines}: {error}");
+                }
+            }
+            assert!(parse_request_head(format!("GET / HTTP/{version}\r\nHost: a\r\nX-Host: b\r\n\r\n").as_bytes()).is_ok());
+        }
+        assert!(refused("GET / HTTP/1.1\r\nX-Host: b\r\n\r\n").contains("needs Host"));
+        assert!(parse_request_head(b"GET / HTTP/1.0\r\n\r\n").is_ok());
     }
 
     #[test]
