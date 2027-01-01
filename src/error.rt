@@ -26,12 +26,26 @@ pub enum Error {
 
 impl Error {
     /// Build a malformed-message error.
-    pub fn malformed(why: &'static str) -> Error {
+    #[total]
+    pub fn malformed(why: &'static str) -> Error
+        ensures { result ≡ types.error-Error.Malformed why }
+    {
         Error::Malformed(why)
     }
 
     /// HTTP status that matches this error.
-    pub fn status_code(&self) -> u16 {
+    pub fn status_code(&self) -> u16
+        ensures {
+            elim self.now [
+              | types.error-Error.HeaderTooLarge ↦ result ≡ 413
+              | types.error-Error.BodyTooLarge ↦ result ≡ 413
+              | types.error-Error.Timeout ↦ result ≡ 408
+              | types.error-Error.UnexpectedEof ↦ result ≡ 400
+              | types.error-Error.Malformed _ ↦ result ≡ 400
+              | types.error-Error.Io _ ↦ result ≡ 500
+            ]
+        }
+    {
         match self {
             Error::HeaderTooLarge | Error::BodyTooLarge => 413,
             Error::Timeout => 408,

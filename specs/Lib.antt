@@ -1,0 +1,29 @@
+-- SPDX-License-Identifier: MIT
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from Rattle.core.specs.Text.Char use is_ascii_alphanumeric
+from RattleLanguage.Options use all
+from native.Bool use eqb, leb
+from native.List use length
+from std.Bool use Bool, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+from text.TextBytes use bytes
+
+abbrev pub is_one_of : List ℕ → ℕ → Bool
+is_one_of [] _ = false
+is_one_of (one ∷ others) byte = eqb byte one || is_one_of others byte
+
+-- What RFC 9110 allows in the name of a header. So no colon, no space and no line break.
+abbrev pub is_token : ℕ → Bool
+is_token byte = is_ascii_alphanumeric byte || is_one_of (bytes "!#$%&'*+-.^_`|~") byte
+
+-- What may be in the value of a header: no control character but the tab. So no line break.
+abbrev pub is_written : ℕ → Bool
+is_written byte = (leb 32 byte && not (eqb byte 127)) || eqb byte 9
+
+abbrev pub IsName : List ℕ → Type 0
+IsName name = (0 < length name) × (all is_token name ≡ true)
+
+abbrev pub IsValue : List ℕ → Type 0
+IsValue value = all is_written value ≡ true

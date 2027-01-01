@@ -34,12 +34,18 @@ impl Uri {
     }
 
     /// Path, always starting with `/`.
-    pub fn path(&self) -> &str {
+    #[total]
+    pub fn path(&self) -> &str
+        ensures { result.now ≡ self.now.path }
+    {
         &self.path
     }
 
     /// Query string without `?`, if present.
-    pub fn query(&self) -> Option<&str> {
+    #[total]
+    pub fn query(&self) -> Option<&str>
+        ensures { elim self.now.query [ Some query ↦ elim result [ Some it ↦ it.now ≡ query | None ↦ ⊥ ] | None ↦ result ≡ None ] }
+    {
         self.query.as_deref()
     }
 
