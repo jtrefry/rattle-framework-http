@@ -3,7 +3,7 @@
 [package]
 name = "rattle_framework_http"
 crate_name = "http"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2026"
 kind = "lib"
 description = "Reads and writes HTTP/1.1 in Rattle, proven never to panic (mirror of jtrefry/rattle-framework-http)."
@@ -18,4 +18,4 @@ rattle = "0.1.0"
 require_proved = true
 
 [dependencies]
-rattle_framework_base = "0.4.0"
+rattle_framework_base = "0.4.1"
