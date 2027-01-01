@@ -13,7 +13,9 @@ pub struct Limits {
 
 impl Limits {
     /// Caps for the first Tiny API slice.
-    pub fn new() -> Limits {
+    pub fn new() -> Limits
+        ensures { (result.max_header_bytes ≡ 8192) × (result.max_body_bytes ≡ 1048576) }
+    {
         Limits::with_caps(8 * 1024, 1024 * 1024)
     }
 

@@ -50,6 +50,7 @@ impl Url {
     }
 
     /// Host name or address.
+    #[total]
     pub fn host(&self) -> &str
         ensures { result.now ≡ self.now.host }
     {
@@ -64,7 +65,10 @@ impl Url {
     }
 
     /// Origin-form path and query.
-    pub fn target(&self) -> &str {
+    #[total]
+    pub fn target(&self) -> &str
+        ensures { result.now ≡ self.now.target }
+    {
         &self.target
     }
 

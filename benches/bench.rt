@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MIT
+
+//! How long the main functions take. `maraca bench` builds and runs this
+//! program, and reads the lines that it prints:
+//! `BENCH <function> <nanoseconds for one call> <MB per second>`.
+
+#![dialect(Rust)]
+
+use std::hint::black_box;
+use std::time::Instant;
+
+use http::{parse_cookies, parse_request, parse_response, write_response, HeaderMap, Limits, Response, SetCookie, StatusCode, Url, Wire};
+
+const ROUNDS: u32 = 7;
+
+/// The fastest of some rounds, since everything else on the computer can only
+/// make a round slower.
+fn measure(name: &str, calls: u32, bytes: usize, work: impl Fn()) {
+    let mut best = f64::MAX;
+    for _ in 0..ROUNDS {
+        let start = Instant::now();
+        for _ in 0..calls {
+            work();
+        }
+        let each = start.elapsed().as_nanos() as f64 / calls as f64;
+        if each < best {
+            best = each;
+        }
+    }
+    println!("BENCH {name} {best:.1} {:.1}", bytes as f64 * 1000.0 / best);
+}
+
+fn main() {
+    let limits = Limits::new();
+    let head = b"GET /dens/17/notes/a%20note?page=2 HTTP/1.1\r\nHost: example.com\r\nUser-Agent: bench\r\nAccept: application/json\r\nX-Request-Id: 5f2b9c1e-7a40\r\n\r\n";
+    measure("parse_request", 20_000, head.len(), || {
+        black_box(parse_request(black_box(head), b"", &limits).is_ok());
+    });
+    let answer = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nCache-Control: no-store\r\n\r\n";
+    measure("parse_response", 20_000, answer.len(), || {
+        black_box(parse_response(black_box(answer), b"{}", &limits).is_ok());
+    });
+    let body = vec![b'x'; 16_384];
+    let response = Response::new(StatusCode::OK, body.clone());
+    measure("write_response", 5_000, body.len(), || {
+        black_box(write_response(&mut Wire::memory(Vec::new()), black_box(&response)).is_ok());
+    });
+    measure("header_append_and_get", 20_000, 16, || {
+        let mut headers = HeaderMap::new();
+        let added = headers.append(black_box("Content-Type"), black_box("text/html")).is_ok();
+        black_box(added && headers.get("content-type").is_some());
+    });
+    let cookies = "sid=5f2b9c1e7a404d7b; theme=dark; lang=en";
+    measure("parse_cookies", 20_000, cookies.len(), || {
+        black_box(parse_cookies(black_box(cookies)));
+    });
+    measure("set_cookie", 20_000, 22, || {
+        black_box(SetCookie::new("sid", black_box("5f2b9c1e7a404d7b")).max_age(3600).to_header_value());
+    });
+    let url = "https://example.com:8443/dens/17?page=2";
+    measure("url_parse", 20_000, url.len(), || {
+        black_box(Url::parse(black_box(url)).is_ok());
+    });
+}

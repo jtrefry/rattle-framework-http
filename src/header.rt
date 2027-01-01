@@ -2,6 +2,9 @@
 
 //! HTTP headers. Names compare without regard to ASCII case.
 
+ghost { from Prim.Native.Nat use ℕ };
+ghost { from std.List use List };
+
 use crate::Error;
 
 /// Ordered header list.
@@ -29,7 +32,14 @@ impl HeaderMap {
     }
 
     /// Append a header. Names keep the case they were given.
-    pub fn append(&mut self, name: impl Into<String>, value: impl Into<String>) -> Result<(), Error> {
+    pub fn append(&mut self, name: impl Into<String>, value: impl Into<String>) -> Result<(), Error>
+        ensures {
+            elim result [
+              | Ok _ ↦ (added : List ℕ × List ℕ) × (self.new.entries ≡ self.old.entries ++ [ added ]) × specs.IsName added.0 × specs.IsValue added.1
+              | Err _ ↦ self.new.entries ≡ self.old.entries
+            ]
+        }
+    {
         let name = name.into();
         let value = value.into();
         check_name(&name)?;
@@ -38,12 +48,24 @@ impl HeaderMap {
         Ok(())
     }
 
-    /// Replace every header with this name, then insert `value`.
-    pub fn insert(&mut self, name: impl Into<String>, value: impl Into<String>) -> Result<(), Error> {
+    /// Replace every header with this name, then insert `value`. If one of the
+    /// two is not allowed in a header, this changes nothing.
+    pub fn insert(&mut self, name: impl Into<String>, value: impl Into<String>) -> Result<(), Error>
+        ensures {
+            elim result [
+              | Ok _ ↦ (kept : List (List ℕ × List ℕ)) × (added : List ℕ × List ℕ) × (self.new.entries ≡ kept ++ [ added ]) × specs.IsName added.0 × specs.IsValue added.1
+              | Err _ ↦ self.new.entries ≡ self.old.entries
+            ]
+        }
+    {
         let name = name.into();
+        let value = value.into();
+        check_name(&name)?;
+        check_value(&value)?;
         self.entries
             .retain(|(key, _)| !key.eq_ignore_ascii_case(&name));
-        self.append(name, value)
+        self.entries.push((name, value));
+        Ok(())
     }
 
     /// Iterate headers in insertion order.
@@ -68,24 +90,31 @@ impl HeaderMap {
     }
 }
 
-fn check_name(name: &str) -> Result<(), Error> {
-    if name.is_empty() || !name.bytes().all(is_token_byte) {
+fn check_name(name: &str) -> Result<(), Error>
+    ensures { elim result [ Ok _ ↦ specs.IsName name.now | Err _ ↦ specs.IsName name.now → ⊥ ] }
+{
+    if name.is_empty() || !name.bytes().all(|byte| -> bool ensures { result ≡ specs.is_token byte } { is_token_byte(byte) }) {
         Err(Error::malformed("invalid header name"))
     } else {
         Ok(())
     }
 }
 
-fn check_value(value: &str) -> Result<(), Error> {
-    if value.bytes().any(|byte| byte < 0x20 && byte != b'\t' || byte == 0x7f) {
-        Err(Error::malformed("invalid header value"))
-    } else {
+fn check_value(value: &str) -> Result<(), Error>
+    ensures { elim result [ Ok _ ↦ specs.IsValue value.now | Err _ ↦ specs.IsValue value.now → ⊥ ] }
+{
+    if value.bytes().all(|byte| -> bool ensures { result ≡ specs.is_written byte } { byte >= 0x20 && byte != 0x7f || byte == b'\t' }) {
         Ok(())
+    } else {
+        Err(Error::malformed("invalid header value"))
     }
 }
 
 /// True for an RFC 9110 token byte.
-pub(crate) fn is_token_byte(byte: u8) -> bool {
+#[total]
+pub(crate) fn is_token_byte(byte: u8) -> bool
+    ensures { result ≡ specs.is_token byte }
+{
     matches!(
         byte,
         b'A'..=b'Z'
@@ -118,6 +147,20 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.append("Content-Length", "2").unwrap();
         assert_eq!(headers.get("content-length"), Some("2"));
+    }
+
+    #[test]
+    fn a_header_that_is_refused_changes_nothing() {
+        let mut headers = HeaderMap::new();
+        headers.append("X-Frame-Options", "DENY").unwrap();
+        let before = headers.clone();
+        assert!(headers.insert("x-frame-options", "a\r\nb").is_err());
+        assert!(headers.append("x-frame-options", "a\nb").is_err());
+        assert!(headers.insert("x frame", "a").is_err());
+        assert!(headers.insert("", "a").is_err());
+        assert_eq!(headers, before);
+        headers.insert("x-frame-options", "tab\tis fine").unwrap();
+        assert_eq!(headers.iter().collect::<Vec<_>>(), [("x-frame-options", "tab\tis fine")]);
     }
 
     #[test]

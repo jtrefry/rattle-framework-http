@@ -53,6 +53,7 @@ impl StatusCode {
     pub const GATEWAY_TIMEOUT: StatusCode = StatusCode(504);
 
     /// Build a status from a code in 100..=599.
+    #[total]
     pub fn from_u16(code: u16) -> Result<StatusCode, Error>
         ensures { elim result [ Ok status ↦ (status.field-0 ≡ code) × 100 ≤ code × code ≤ 599 | Err _ ↦ 100 ≤ code → 599 < code ] }
     {
@@ -64,6 +65,7 @@ impl StatusCode {
     }
 
     /// Numeric code.
+    #[total]
     pub fn as_u16(self) -> u16
         ensures { result ≡ self.field-0 }
     {

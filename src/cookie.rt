@@ -79,27 +79,51 @@ impl SetCookie {
 
     /// Lifetime in seconds. Without one, the cookie lasts for the browser
     /// session.
-    pub fn max_age(mut self, seconds: u64) -> SetCookie {
+    #[total]
+    pub fn max_age(mut self, seconds: u64) -> SetCookie
+        ensures {
+            (result.max_age ≡ Some seconds) × (result.http_only ≡ self.http_only) × (result.secure ≡ self.secure)
+            × (result.same_site ≡ self.same_site) × (result.name ≡ self.name) × (result.value ≡ self.value) × (result.path ≡ self.path)
+        }
+    {
         self.max_age = Some(seconds);
         self
     }
 
     /// Let page scripts read the cookie. Off by default.
-    pub fn readable_by_scripts(mut self) -> SetCookie {
+    #[total]
+    pub fn readable_by_scripts(mut self) -> SetCookie
+        ensures {
+            (result.http_only ≡ false) × (result.max_age ≡ self.max_age) × (result.secure ≡ self.secure)
+            × (result.same_site ≡ self.same_site) × (result.name ≡ self.name) × (result.value ≡ self.value) × (result.path ≡ self.path)
+        }
+    {
         self.http_only = false;
         self
     }
 
     /// Allow plain `http`, for local development only. Off by default.
-    pub fn insecure(mut self) -> SetCookie {
+    #[total]
+    pub fn insecure(mut self) -> SetCookie
+        ensures {
+            (result.secure ≡ false) × (result.max_age ≡ self.max_age) × (result.http_only ≡ self.http_only)
+            × (result.same_site ≡ self.same_site) × (result.name ≡ self.name) × (result.value ≡ self.value) × (result.path ≡ self.path)
+        }
+    {
         self.secure = false;
         self
     }
 
     /// Set `SameSite`. `SameSite::None` keeps `Secure`.
-    pub fn same_site(mut self, same_site: SameSite) -> SetCookie {
+    #[total]
+    pub fn same_site(mut self, same_site: SameSite) -> SetCookie
+        ensures {
+            (result.same_site ≡ same_site) × (result.max_age ≡ self.max_age) × (result.http_only ≡ self.http_only)
+            × (result.secure ≡ elim same_site [ types.cookie-SameSite.None ↦ true | _ ↦ self.secure ]) × (result.name ≡ self.name) × (result.value ≡ self.value) × (result.path ≡ self.path)
+        }
+    {
         self.same_site = same_site;
-        if same_site == SameSite::None {
+        if matches!(same_site, SameSite::None) {
             self.secure = true;
         }
         self

@@ -1,0 +1,31 @@
+-- SPDX-License-Identifier: MIT
+
+-- The two checks that every header has to pass.
+from RattleGenerated.Prelude use ThisTarget
+mod Headers {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Traits.Listing use all_pass, items
+use Rattle.http.crate.needs {𝓁} as needs
+from Rattle.http.specs use is_token, is_written
+from std.Logic use inl, inr
+
+pub header-check_name-returns : needs.header-check_name-returns-goal
+header-check_name-returns k =
+    elim k.after-if-is_empty.branch [
+      | inl way ↦ elim way.after-if-is_empty-2.branch [
+          | inl empty ↦ rw way.value-is (λ name. grind (name, k.is_empty.ensures.value, empty.if-is_empty.is))
+          | inr other ↦
+              let each = all_pass {test = is_token} other.all.ensures.value (items other.bytes.ensures.value) grind in
+              rw way.value-is (λ name. grind (name, each, other.if-not-all.is))
+        ]
+      | inr way ↦
+          let each = all_pass {test = is_token} way.all.ensures.value (items way.bytes.ensures.value) grind in
+          rw way.value-is (grind (each, k.is_empty.ensures.value, way.if-is_empty.is, way.if-not-all.is))
+    ]
+
+pub header-check_value-returns : needs.header-check_value-returns-goal
+header-check_value-returns k =
+    let each = all_pass {test = is_written} k.all.ensures.value (items k.bytes.ensures.value) grind in
+    elim k.if-all.branch [
+      | inl way ↦ rw way.value-is (grind (each, way.if-all.is))
+      | inr way ↦ rw way.value-is (λ value. grind (value, each, way.if-all.is))
+    ]
