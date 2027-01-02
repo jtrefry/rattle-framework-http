@@ -12,6 +12,7 @@ rattle_library(
     # A test that fails has to panic. The library itself may not.
     unproved_tests = [
         "buffered-tests",
+        "chunks-tests",
         "client-tests",
         "cookie-tests",
         "error-tests",
@@ -26,6 +27,7 @@ rattle_library(
         "status-tests",
         "uri-tests",
         "url-tests",
+        "wire-tests",
         "write-tests",
     ],
     deps = DEPS,

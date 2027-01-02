@@ -68,6 +68,11 @@ impl HeaderMap {
         Ok(())
     }
 
+    /// Remove every header with this name.
+    pub(crate) fn remove(&mut self, name: &str) {
+        self.entries.retain(|(key, _)| !key.eq_ignore_ascii_case(name));
+    }
+
     /// Iterate headers in insertion order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
         self.entries

@@ -3,11 +3,13 @@
 //! The two ways bytes come and go: a network connection, or memory in tests.
 
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
 
 use base::{Moment, Mutex};
+
+use crate::error::Error;
 
 /// One end of a connection.
 ///
@@ -30,6 +32,16 @@ impl Wire {
     pub fn new(stream: TcpStream) -> Wire {
         let _ = stream.set_nodelay(true);
         Wire { end: End::Net(stream, None) }
+    }
+
+    /// Connect to `host`, a name or an IP address. `limit` bounds this, and then
+    /// each read and each write.
+    pub fn connect(host: &str, port: u16, limit: Duration) -> Result<Wire, Error> {
+        let addresses: Vec<SocketAddr> = (host, port).to_socket_addrs()?.collect();
+        let stream = reach(&addresses, limit)?;
+        stream.set_read_timeout(Some(limit))?;
+        stream.set_write_timeout(Some(limit))?;
+        Ok(Wire::new(stream))
     }
 
     /// Reads `input` and then ends, and keeps what is written, for tests.
@@ -123,6 +135,26 @@ impl Wire {
     }
 }
 
+/// Connect to the first of `addresses` that answers. All of them together get
+/// `limit`: one that is silent takes only its share, and leaves time for the
+/// others. A name such as `localhost` often has two, `::1` and `127.0.0.1`, and
+/// a server may listen on one of them only.
+fn reach(addresses: &[SocketAddr], limit: Duration) -> Result<TcpStream, Error> {
+    let until = Moment::now().after(limit);
+    let mut last = Error::malformed("url host has no address");
+    let mut others = addresses.len();
+    for address in addresses {
+        let share = until.since(Moment::now()).checked_div(u32::try_from(others).unwrap_or(1)).unwrap_or(limit);
+        others = others.saturating_sub(1);
+        // No time at all is an error of another kind.
+        match TcpStream::connect_timeout(address, share.max(Duration::from_millis(1))) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last = Error::Io(error),
+        }
+    }
+    Err(last)
+}
+
 /// What carries bytes both ways. Implement it to talk over something other
 /// than a plain connection.
 pub trait Transport {
@@ -147,5 +179,40 @@ impl Transport for Wire {
 
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         Wire::write(self, bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn a_name_with_two_addresses_is_reached_at_the_one_that_answers() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let open = listener.local_addr().unwrap();
+        // Nobody listens there any more.
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let limit = Duration::from_secs(5);
+        for addresses in [&[open][..], &[closed, open], &[open, closed], &[closed, closed, open]] {
+            assert_eq!(reach(addresses, limit).unwrap().peer_addr().unwrap(), open, "{addresses:?}");
+        }
+        assert!(matches!(reach(&[closed, closed], limit), Err(Error::Io(_))));
+        assert!(reach(&[], limit).is_err());
+    }
+
+    #[test]
+    fn connects_by_name_and_keeps_the_limit_for_reads() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut wire = Wire::connect("localhost", port, Duration::from_millis(200)).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        wire.write(b"hi").unwrap();
+        let mut text = [0u8; 2];
+        peer.read_exact(&mut text).unwrap();
+        assert_eq!(&text, b"hi");
+        // The peer never answers.
+        let error = wire.read(&mut text).unwrap_err();
+        assert!(matches!(Error::from(error), Error::Timeout));
     }
 }

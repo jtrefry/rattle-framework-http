@@ -2,10 +2,7 @@
 
 //! Blocking HTTP/1.1 client for outbound calls.
 
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
-
-use base::Moment;
 
 use crate::buffered::Buffered;
 use crate::error::Error;
@@ -66,13 +63,10 @@ impl Client {
         }
         let place = Url::parse(url)?;
         if place.is_secure() {
-            return Err(Error::malformed("https needs a secure connection: use send_over"));
+            return Err(Error::malformed("https needs a secure connection, such as one of rattle-framework-tls"));
         }
-        let addresses: Vec<SocketAddr> = (place.host(), place.port()).to_socket_addrs()?.collect();
-        let stream = reach(&addresses, self.timeout)?;
-        stream.set_read_timeout(Some(self.timeout))?;
-        stream.set_write_timeout(Some(self.timeout))?;
-        self.send_over(Wire::new(stream), method, url, headers, body)
+        let wire = Wire::connect(place.host(), place.port(), self.timeout)?;
+        self.send_over(wire, method, url, headers, body)
     }
 
     /// [`Client::send`], over a connection that is already open. This is how a
@@ -109,26 +103,6 @@ impl Client {
         let mut reader = Buffered::new(connection);
         read_answer(&mut reader, &self.limits, &method)
     }
-}
-
-/// Connect to the first of `addresses` that answers. All of them together get
-/// `limit`: one that is silent takes only its share, and leaves time for the
-/// others. A name such as `localhost` often has two, `::1` and `127.0.0.1`, and
-/// a server may listen on one of them only.
-fn reach(addresses: &[SocketAddr], limit: Duration) -> Result<TcpStream, Error> {
-    let until = Moment::now().after(limit);
-    let mut last = Error::malformed("url host has no address");
-    let mut others = addresses.len();
-    for address in addresses {
-        let share = until.since(Moment::now()).checked_div(u32::try_from(others).unwrap_or(1)).unwrap_or(limit);
-        others = others.saturating_sub(1);
-        // No time at all is an error of another kind.
-        match TcpStream::connect_timeout(address, share.max(Duration::from_millis(1))) {
-            Ok(stream) => return Ok(stream),
-            Err(error) => last = Error::Io(error),
-        }
-    }
-    Err(last)
 }
 
 impl Default for Client {
@@ -180,20 +154,6 @@ mod tests {
             .post(&format!("http://127.0.0.1:{port}/echo"), b"hi")
             .unwrap();
         assert_eq!(response.body(), b"hi");
-    }
-
-    #[test]
-    fn a_name_with_two_addresses_is_reached_at_the_one_that_answers() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let open = listener.local_addr().unwrap();
-        // Nobody listens there any more.
-        let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        let limit = Duration::from_secs(5);
-        for addresses in [&[open][..], &[closed, open], &[open, closed], &[closed, closed, open]] {
-            assert_eq!(reach(addresses, limit).unwrap().peer_addr().unwrap(), open, "{addresses:?}");
-        }
-        assert!(matches!(reach(&[closed, closed], limit), Err(Error::Io(_))));
-        assert!(reach(&[], limit).is_err());
     }
 
     #[test]

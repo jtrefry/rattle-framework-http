@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: MIT
+
+//! Reads a body that comes in chunks: RFC 9112, section 7.1.
+
+use crate::buffered::Buffered;
+use crate::error::Error;
+use crate::limits::Limits;
+use crate::wire::Transport;
+
+/// The size of a chunk has at most this many digits, which are hexadecimal.
+const MAX_DIGITS: usize = 16;
+
+/// Read all chunks, and put them together. Everything else, such as headers
+/// after the last chunk, is left out. It may take as much room as the headers.
+pub(crate) fn read_chunks<T: Transport>(reader: &mut Buffered<T>, limits: &Limits) -> Result<Vec<u8>, Error>
+    ensures { elim result [ Ok body ↦ length body ≤ limits.now.max_body_bytes | Err _ ↦ ⊤ ] }
+{
+    let mut body = Vec::new();
+    let mut room = limits.max_header_bytes;
+    loop {
+        let line = read_line(reader, room.saturating_add(MAX_DIGITS))?;
+        let (size, rest) = read_size(&line)?;
+        room = room.checked_sub(rest.len()).ok_or(Error::HeaderTooLarge)?;
+        if size == 0 {
+            break;
+        }
+        let start = body.len();
+        if size > limits.max_body_bytes.saturating_sub(start) {
+            return Err(Error::BodyTooLarge);
+        }
+        body.resize(start.saturating_add(size), 0);
+        if let Some(chunk) = body.get_mut(start..) {
+            reader.read_exact(chunk)?;
+        }
+        let mut end = [0; 2];
+        reader.read_exact(&mut end)?;
+        if end != *b"\r\n" {
+            return Err(Error::malformed("a chunk is longer than it says"));
+        }
+    }
+    loop {
+        let line = read_line(reader, room)?;
+        if line.is_empty() {
+            return Ok(body);
+        }
+        room = room.saturating_sub(line.len());
+    }
+}
+
+/// One line, without its end.
+fn read_line<T: Transport>(reader: &mut Buffered<T>, max: usize) -> Result<Vec<u8>, Error> {
+    let mut line = Vec::new();
+    loop {
+        let mut byte = [0];
+        reader.read_exact(&mut byte)?;
+        match byte {
+            [b'\n'] => {
+                // A line break alone doesn't count: others may not see it as the end.
+                if line.pop() != Some(b'\r') {
+                    return Err(Error::malformed("a line has to end with CR LF"));
+                }
+                return Ok(line);
+            }
+            [other] => {
+                if line.ends_with(b"\r") || (other < b' ' && other != b'\r' && other != b'\t') {
+                    return Err(Error::malformed("a control character between chunks"));
+                }
+                if line.len() > max {
+                    return Err(Error::HeaderTooLarge);
+                }
+                line.push(other);
+            }
+        }
+    }
+}
+
+/// The size at the start of a line, and what comes after it.
+fn read_size(line: &[u8]) -> Result<(usize, &[u8]), Error> {
+    let mut size = 0usize;
+    let mut rest = line;
+    while let [first, others @ ..] = rest {
+        let Some(digit) = (*first as char).to_digit(16) else { break };
+        size = size
+            .checked_mul(16)
+            .and_then(|size| size.checked_add(digit as usize))
+            .ok_or(Error::BodyTooLarge)?;
+        rest = others;
+    }
+    let digits = line.len().saturating_sub(rest.len());
+    // Some servers put spaces after the size. Words that explain the chunk come
+    // after a semicolon, and nobody has to understand them.
+    let blank = rest.iter().take_while(|byte| matches!(**byte, b' ' | b'\t')).count();
+    let is_fine = matches!(rest.get(blank), None | Some(b';'));
+    if digits == 0 || digits > MAX_DIGITS || !is_fine {
+        return Err(Error::malformed("a chunk has to start with its size"));
+    }
+    Ok((size, rest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::Wire;
+
+    /// The body, or the status for the error, and what is left after it.
+    fn read(text: &str, head: usize, body: usize) -> (Result<String, u16>, Vec<u8>) {
+        let mut reader = Buffered::new(Wire::memory(text));
+        let result = read_chunks(&mut reader, &Limits::with_caps(head, body));
+        let result = result.map(|body| String::from_utf8(body).unwrap());
+        (result.map_err(|error| error.status_code()), reader.fill().unwrap().to_vec())
+    }
+
+    #[test]
+    fn puts_the_chunks_together() {
+        for (text, expected) in [
+            ("0\r\n\r\n", ""),
+            ("4\r\nWiki\r\n7\r\npedia i\r\nB\r\nn \r\nchunks.\r\n0\r\n\r\n", "Wikipedia in \r\nchunks."),
+            // Both cases, zeros in front, words after the size, and headers after the last chunk.
+            ("a\r\n0123456789\r\n0A\r\n0123456789\r\n000\r\n\r\n", "01234567890123456789"),
+            ("1;a=b\r\nx\r\n1 ; a=\"\t;\"\r\ny\r\n1  \r\nz\r\n0;last\r\nA: b\r\nC: d\r\n\r\n", "xyz"),
+        ] {
+            assert_eq!(read(&format!("{text}next"), 1024, 1024), (Ok(expected.to_string()), b"next".to_vec()), "{text}");
+        }
+    }
+
+    #[test]
+    fn refuses_what_others_may_read_in_another_way() {
+        for text in [
+            "",
+            "\r\n\r\n",
+            "3\r\nabc\r\n",
+            "3\r\nabc\r\n0\r\n",
+            "3\r\nabcd\r\n0\r\n\r\n",
+            "3\r\nabcde0\r\n\r\n",
+            "4\r\nabc\r\n0\r\n\r\n",
+            "3\nabc\n0\n\n",
+            "3\r\nabc\n0\r\n\r\n",
+            "3\rabc\r\n0\r\n\r\n",
+            "3;\rabc\r\nabc\r\n0\r\n\r\n",
+            "3;\0\r\nabc\r\n0\r\n\r\n",
+            "+3\r\nabc\r\n0\r\n\r\n",
+            "-3\r\nabc\r\n0\r\n\r\n",
+            " 3\r\nabc\r\n0\r\n\r\n",
+            "0x3\r\nabc\r\n0\r\n\r\n",
+            "3_0\r\nabc\r\n0\r\n\r\n",
+            "3 0\r\nabc\r\n0\r\n\r\n",
+            "3,\r\nabc\r\n0\r\n\r\n",
+            "00000000000000003\r\nabc\r\n0\r\n\r\n",
+            "0\r\nA: b\n\r\n",
+            "0\r\nA: b\r\n",
+        ] {
+            assert_eq!(read(text, 1024, 1024).0, Err(400), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn limits_are_exact() {
+        let text = "3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n";
+        assert_eq!(read(text, 0, 5).0, Ok("abcde".to_string()));
+        assert_eq!(read(text, 0, 4).0, Err(413));
+        assert_eq!(read(text, 0, 2).0, Err(413));
+        for size in ["fffffffffffffff", "7fffffffffffffff", "ffffffffffffffff"] {
+            assert_eq!(read(&format!("3\r\nabc\r\n{size}\r\n"), 1024, 1024).0, Err(413), "{size}");
+        }
+        // All that isn't the body counts together: here 2, 3 and 4 bytes.
+        let text = "1;a\r\nx\r\n1;bc\r\ny\r\n0\r\nA: b\r\n\r\n";
+        assert_eq!(read(text, 9, 2).0, Ok("xy".to_string()));
+        for head in 0..9 {
+            assert_eq!(read(text, head, 2).0, Err(413), "{head}");
+        }
+        // Without end: in one line, in many chunks, and after the last chunk.
+        for text in [format!("1;{}", "a".repeat(5000)), "1;abc\r\nx\r\n".repeat(5000), format!("0\r\n{}", "A: b\r\n".repeat(5000))] {
+            assert_eq!(read(&text, 1000, 10_000).0, Err(413));
+        }
+    }
+}

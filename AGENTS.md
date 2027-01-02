@@ -14,6 +14,7 @@
 - A number that is only valid within limits has a contract for both answers: when it is taken, and when it is refused. `StatusCode::from_u16` is the model.
 - **No header can hold a line break.** `HeaderMap::append` and `insert` have contracts for this, with the rules in `specs/Lib.antt`. Only these two may add to `entries`. If they refuse a header, they change nothing.
 - **A header that decides where a request goes, or where it ends, is refused if it is there twice.** Two programs that each use another one would not agree.
+- **A response whose chunks were put together has no `Transfer-Encoding` header any more.** Whoever passes it on would otherwise send a body that the next reader cuts at the wrong place.
 - Write unit tests and IO tests. A change is done when `bazel test` passes.
 - Point the README at [rattle-framework-api](https://github.com/jtrefry/rattle-framework-api).
 - Local Bazel builds use sibling clones under the parent folder. Publish with a git tag.

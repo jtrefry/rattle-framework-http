@@ -1,0 +1,14 @@
+-- SPDX-License-Identifier: MIT
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌≤◌
+from Rattle.http.crate.given use chunks-read_chunks-given
+from native.List use length
+
+-- However many chunks there are, the body never grows past the limit.
+abbrev pub chunks-read_chunks {𝓁} : (g : _) → chunks-read_chunks-given {𝓁, _} g
+chunks-read_chunks _ = record {
+  loop-size = λ now. length now.body ≤ now.limits.now.max_body_bytes;
+  loop-line = λ now. length now.body ≤ now.limits.now.max_body_bytes;
+}
