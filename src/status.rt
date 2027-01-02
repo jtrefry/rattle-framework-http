@@ -21,6 +21,9 @@ impl StatusCode {
     pub const SEE_OTHER: StatusCode = StatusCode(303);
     /// 304 Not Modified
     pub const NOT_MODIFIED: StatusCode = StatusCode(304);
+    /// 308 Permanent Redirect, for a page that has moved for good. The browser
+    /// repeats the request there, with the same method and body.
+    pub const PERMANENT_REDIRECT: StatusCode = StatusCode(308);
     /// 400 Bad Request
     pub const BAD_REQUEST: StatusCode = StatusCode(400);
     /// 401 Unauthorized
@@ -85,6 +88,7 @@ impl StatusCode {
             302 => "Found",
             303 => "See Other",
             304 => "Not Modified",
+            308 => "Permanent Redirect",
             400 => "Bad Request",
             401 => "Unauthorized",
             403 => "Forbidden",
@@ -118,6 +122,7 @@ mod tests {
         assert_eq!(StatusCode::from_u16(401).unwrap(), StatusCode::UNAUTHORIZED);
         assert_eq!(StatusCode::UNAUTHORIZED.reason(), "Unauthorized");
         assert_eq!(StatusCode::SEE_OTHER.reason(), "See Other");
+        assert_eq!((StatusCode::PERMANENT_REDIRECT.as_u16(), StatusCode::PERMANENT_REDIRECT.reason()), (308, "Permanent Redirect"));
         assert_eq!(StatusCode::NOT_MODIFIED.as_u16(), 304);
         assert_eq!(StatusCode::SWITCHING_PROTOCOLS.reason(), "Switching Protocols");
         assert_eq!(StatusCode::UPGRADE_REQUIRED.reason(), "Upgrade Required");

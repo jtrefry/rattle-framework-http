@@ -41,6 +41,22 @@ rattle_test(
     proved = False,
 )
 
+# A connection of another kind has to be in a crate of its own.
+rattle_library(
+    name = "over",
+    proved = False,
+    root = "tests/over.rt",
+    srcs = ["tests/over.rt"],
+    deps = DEPS + [":http"],
+)
+
+rattle_test(
+    name = "over_test",
+    size = "small",
+    crate = ":over",
+    proved = False,
+)
+
 rattle_library(
     name = "http_unproved",
     proved = False,
