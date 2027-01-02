@@ -46,7 +46,9 @@ enum End {
 ///   and implement `Channel` for a generic struct that holds such a type. A ghost
 ///   field of that struct says that the work never panics. `src/server.rt` in
 ///   `rattle-framework-tls` does this.
-pub trait Channel: Send {
+///
+/// Threads can share a [`Wire`], so they can share whatever it holds too.
+pub trait Channel: Send + Sync {
     /// Read some bytes into `out`, and say how many. Zero means the end.
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize>
         spec { λ run. partial (λ _ _ _. all_but panics) (λ _ _ _. ⊤) run (λ _ _ _ _. ⊤) };
@@ -335,6 +337,12 @@ impl Transport for Wire {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn threads_can_share_a_wire() {
+        fn takes_what_threads_can_share<T: Send + Sync + 'static>() {}
+        takes_what_threads_can_share::<Wire>();
+    }
 
     #[test]
     fn a_name_with_two_addresses_is_reached_at_the_one_that_answers() {
