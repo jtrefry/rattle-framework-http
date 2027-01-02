@@ -17,6 +17,7 @@
 
 mod body;
 mod buffered;
+mod chunks;
 mod client;
 mod cookie;
 mod error;

@@ -11,7 +11,7 @@ license = "MIT"
 repository = "https://github.com/jtrefry/rattle-framework-http"
 keywords = ["framework", "verified", "http", "client", "server"]
 const_eval = false
-unproved_tests = ["buffered-tests", "client-tests", "cookie-tests", "error-tests", "header-tests", "tests", "limits-tests", "method-tests", "parse-tests", "read-tests", "request-tests", "response-tests", "status-tests", "uri-tests", "url-tests", "wire-tests", "write-tests"]
+unproved_tests = ["buffered-tests", "chunks-tests", "client-tests", "cookie-tests", "error-tests", "header-tests", "tests", "limits-tests", "method-tests", "parse-tests", "read-tests", "request-tests", "response-tests", "status-tests", "uri-tests", "url-tests", "wire-tests", "write-tests"]
 
 [toolchain]
 rattle = "0.1.0"

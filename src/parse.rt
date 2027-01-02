@@ -2,6 +2,8 @@
 
 //! Pure HTTP/1.1 parse of a request head and a complete request.
 
+use crate::buffered::Buffered;
+use crate::chunks::read_chunks;
 use crate::error::Error;
 use crate::header::HeaderMap;
 use crate::limits::Limits;
@@ -10,6 +12,7 @@ use crate::request::Request;
 use crate::response::Response;
 use crate::status::StatusCode;
 use crate::uri::Uri;
+use crate::wire::Wire;
 use crate::Version;
 
 /// Parsed request line and headers, plus the declared body length.
@@ -28,6 +31,8 @@ pub struct ResponseHead {
     pub response: Response,
     /// Content-Length when the header is present.
     pub content_length: Option<usize>,
+    /// Whether the body comes in chunks. Then it has no Content-Length.
+    pub is_chunked: bool,
 }
 
 /// Parse a request head: request line, headers, and the blank line.
@@ -42,6 +47,9 @@ pub fn parse_request_head(head: &[u8]) -> Result<RequestHead, Error> {
         .ok_or_else(|| Error::malformed("missing request line"))?;
     let (method, uri, version) = parse_request_line(request_line)?;
     let headers = parse_headers(lines)?;
+    if headers.get("transfer-encoding").is_some() {
+        return Err(Error::malformed("transfer-encoding is unsupported"));
+    }
     check_host(&headers, version)?;
     let content_length = content_length(&headers)?.unwrap_or(0);
     Ok(RequestHead {
@@ -65,7 +73,9 @@ pub fn parse_request(head: &[u8], body: &[u8], limits: &Limits) -> Result<Reques
     Ok(parsed.request.with_body(body.to_vec()))
 }
 
-/// Parse a response head: status line, headers, and the blank line.
+/// Parse a response head: status line, headers, and the blank line. The
+/// response has no `Transfer-Encoding` header, since this one only says how the
+/// body travels: [`ResponseHead::is_chunked`] has that.
 pub fn parse_response_head(head: &[u8]) -> Result<ResponseHead, Error> {
     let text = std::str::from_utf8(head).map_err(|_| Error::malformed("headers are not UTF-8"))?;
     let text = text
@@ -75,18 +85,26 @@ pub fn parse_response_head(head: &[u8]) -> Result<ResponseHead, Error> {
     let status_line = lines
         .next()
         .ok_or_else(|| Error::malformed("missing status line"))?;
-    let (_version, status) = parse_status_line(status_line)?;
-    let headers = parse_headers(lines)?;
+    let (version, status) = parse_status_line(status_line)?;
+    let mut headers = parse_headers(lines)?;
     let content_length = content_length(&headers)?;
+    let is_chunked = is_chunked(&headers)?;
+    // With both, or from an old server, nobody can tell where the body ends.
+    if is_chunked && (content_length.is_some() || version != Version::Http11) {
+        return Err(Error::malformed("the length of the body is not clear"));
+    }
+    headers.remove("transfer-encoding");
     let mut response = Response::new(status, b"");
     *response.headers_mut() = headers;
     Ok(ResponseHead {
         response,
         content_length,
+        is_chunked,
     })
 }
 
-/// Parse a complete response from head bytes and body bytes.
+/// Parse a complete response from head bytes and body bytes. If the body comes
+/// in chunks, these are put together.
 pub fn parse_response(head: &[u8], body: &[u8], limits: &Limits) -> Result<Response, Error> {
     if head.len() > limits.max_header_bytes {
         return Err(Error::HeaderTooLarge);
@@ -95,6 +113,14 @@ pub fn parse_response(head: &[u8], body: &[u8], limits: &Limits) -> Result<Respo
         return Err(Error::BodyTooLarge);
     }
     let parsed = parse_response_head(head)?;
+    if parsed.is_chunked {
+        let mut reader = Buffered::new(Wire::memory(body));
+        let body = read_chunks(&mut reader, limits)?;
+        if !reader.fill()?.is_empty() {
+            return Err(Error::malformed("more bytes after the last chunk"));
+        }
+        return Ok(parsed.response.with_body(body));
+    }
     if let Some(length) = parsed.content_length {
         if length != body.len() {
             return Err(Error::malformed("body length does not match Content-Length"));
@@ -104,7 +130,7 @@ pub fn parse_response(head: &[u8], body: &[u8], limits: &Limits) -> Result<Respo
 }
 
 /// Parse header lines. Names are not trimmed, so whitespace before the colon
-/// or a folded line fails the token check. Transfer-Encoding is rejected.
+/// or a folded line fails the token check.
 fn parse_headers<'a>(lines: impl Iterator<Item = &'a str>) -> Result<HeaderMap, Error> {
     let mut headers = HeaderMap::new();
     for line in lines {
@@ -116,10 +142,22 @@ fn parse_headers<'a>(lines: impl Iterator<Item = &'a str>) -> Result<HeaderMap, 
             .ok_or_else(|| Error::malformed("header missing colon"))?;
         headers.append(name, value.trim_matches(|c: char| c == ' ' || c == '\t'))?;
     }
-    if headers.get("transfer-encoding").is_some() {
-        return Err(Error::malformed("transfer-encoding is unsupported"));
-    }
     Ok(headers)
+}
+
+/// Whether a response comes in chunks. We don't ask for any other encoding, so
+/// nobody may send one.
+fn is_chunked(headers: &HeaderMap) -> Result<bool, Error> {
+    let mut found = false;
+    for (name, value) in headers.iter() {
+        if name.eq_ignore_ascii_case("transfer-encoding") {
+            if found || !value.eq_ignore_ascii_case("chunked") {
+                return Err(Error::malformed("transfer-encoding is unsupported"));
+            }
+            found = true;
+        }
+    }
+    Ok(found)
 }
 
 fn parse_status_line(line: &str) -> Result<(Version, StatusCode), Error> {
@@ -294,11 +332,11 @@ mod tests {
 
     #[test]
     fn a_response_is_read_as_strictly() {
-        for lines in ["Transfer-Encoding: chunked", "Content-Length: 2\r\nContent-Length: 0"] {
+        for lines in ["Transfer-Encoding: gzip", "Content-Length: 2\r\nContent-Length: 0"] {
             assert!(parse_response_head(format!("HTTP/1.1 200 OK\r\n{lines}\r\n\r\n").as_bytes()).is_err(), "{lines}");
         }
         let plain = parse_response_head(b"HTTP/1.1 404 No Such Page\r\n\r\n").unwrap();
-        assert_eq!((plain.response.status().as_u16(), plain.content_length), (404, None));
+        assert_eq!((plain.response.status().as_u16(), plain.content_length, plain.is_chunked), (404, None, false));
     }
 
     #[test]
