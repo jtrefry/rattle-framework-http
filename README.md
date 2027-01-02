@@ -95,7 +95,7 @@ It answers one visitor at a time, to keep the example short. For a real server, 
 | `SetCookie`, `parse_cookies` | Creates and reads cookies. New cookies are secure by default |
 | `ChunkWriter` | Sends a response in parts |
 | `Wire`, `Buffered` | A connection, and a reader for it. In tests, the connection can be a piece of memory |
-| `Transport` | The trait to implement for another kind of connection, such as TLS in the future. Use it with `Client::send_over` |
+| `Transport` | The trait to implement for another kind of connection, such as the encrypted one of [rattle-framework-tls](https://github.com/jtrefry/rattle-framework-tls). Use it with `Client::send_over` |
 
 The names follow Rust's [`http`](https://docs.rs/http) and [`hyper`](https://docs.rs/hyper). The locks, threads and clocks of [rattle-framework-base](https://github.com/jtrefry/rattle-framework-base) are available here under the same names.
 
@@ -193,7 +193,7 @@ The first build takes 10 minutes or more, because it also checks the proofs of R
 - **Rattle is a research preview.** Anthropic says that it has not been security audited and should not be used in production. The same is true of this library.
 - **Know what the proof covers.** The compiler proves that this library is memory safe and can never panic. It also proves that `StatusCode::from_u16` takes the numbers from 100 to 599 and refuses all others. And it proves that every header that `HeaderMap` takes has a name of allowed characters only, and a value without line breaks, so a header can never add another header. For everything else, we use tests to check that the library does the right thing. [Rattle's threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md) explains what the proofs assume.
 - **Running out of memory** still stops the program.
-- **There is no TLS.** Put a proxy such as Caddy in front of your server to get HTTPS. The client cannot call `https://` addresses.
+- **Nothing here is encrypted.** To call `https://` addresses, use the client of [rattle-framework-tls](https://github.com/jtrefry/rattle-framework-tls), which is experimental. For visitors, put a proxy such as Caddy in front of your server to get HTTPS.
 - **It speaks HTTP/1.1 only.** The client cannot read a response that is sent in parts yet.
 
 ## More

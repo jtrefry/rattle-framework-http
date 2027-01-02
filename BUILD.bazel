@@ -26,6 +26,7 @@ rattle_library(
         "status-tests",
         "uri-tests",
         "url-tests",
+        "wire-tests",
         "write-tests",
     ],
     deps = DEPS,
