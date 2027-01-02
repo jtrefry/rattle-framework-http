@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: MIT
+
+//! A `Wire` that holds another kind of connection.
+
+#![dialect(Rust)]
+
+use base::Mutex;
+use http::{read_request, Buffered, Channel, Limits, Wire};
+use std::io;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Notes what is asked of it, and has something to read.
+struct Notes {
+    name: &'static str,
+    input: Vec<u8>,
+    notes: Arc<Mutex<Vec<String>>>,
+}
+
+impl Notes {
+    fn note(&self, what: &str) {
+        self.notes.lock().push(format!("{}: {what}", self.name));
+    }
+}
+
+impl Drop for Notes {
+    fn drop(&mut self) {
+        self.note("dropped");
+    }
+}
+
+impl Channel for Notes {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        self.note(&format!("read {}", out.len()));
+        let count = self.input.len().min(out.len());
+        for (slot, byte) in out.iter_mut().zip(self.input.drain(..count)) {
+            *slot = byte;
+        }
+        Ok(count)
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.note(&format!("write {bytes:?}"));
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn writer(&self) -> io::Result<Wire> {
+        Ok(over("writer", b"", &self.notes))
+    }
+
+    fn finish_within(&mut self, wait: Duration) {
+        self.note(&format!("finish within {wait:?}"));
+    }
+
+    fn idle_at_most(&mut self, wait: Duration) -> io::Result<()> {
+        self.note(&format!("idle at most {wait:?}"));
+        Err(io::ErrorKind::InvalidInput.into())
+    }
+
+    fn finish(&self) {
+        self.note("finish");
+    }
+
+    fn close(&self) {
+        self.note("close");
+    }
+
+    fn end(self: Box<Self>) {}
+}
+
+fn over(name: &'static str, input: &[u8], notes: &Arc<Mutex<Vec<String>>>) -> Wire {
+    Wire::over(Box::new(Notes { name, input: input.to_vec(), notes: Arc::clone(notes) }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_asked_for_everything_and_ends_once() {
+        let notes = Arc::new(Mutex::new(Vec::new()));
+        let mut wire = over("wire", b"!", &notes);
+        let mut out = [0u8; 3];
+        assert_eq!(wire.read(&mut out).unwrap(), 1);
+        assert_eq!(out, [b'!', 0, 0]);
+        wire.finish_within(Duration::from_secs(1));
+        assert_eq!(wire.idle_at_most(Duration::from_secs(2)).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(wire.written(), b"");
+        // The writer can go to another thread.
+        let mut writer = wire.writer().unwrap();
+        let error = std::thread::spawn(move || writer.write(b"a").unwrap_err().kind()).join().unwrap();
+        assert_eq!(error, io::ErrorKind::BrokenPipe);
+        wire.finish();
+        wire.close();
+        drop(wire);
+        assert_eq!(
+            *notes.lock(),
+            [
+                "wire: read 3",
+                "wire: finish within 1s",
+                "wire: idle at most 2s",
+                "writer: write [97]",
+                "writer: dropped",
+                "wire: finish",
+                "wire: close",
+                "wire: dropped",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_request_is_read_over_it() {
+        let notes = Arc::new(Mutex::new(Vec::new()));
+        let mut reader = Buffered::new(over("wire", b"POST /a HTTP/1.1\r\nHost: b\r\nContent-Length: 3\r\n\r\nxyz", &notes));
+        let request = read_request(&mut reader, &Limits::new()).unwrap();
+        assert_eq!((request.uri().path(), request.body()), ("/a", &b"xyz"[..]));
+    }
+}

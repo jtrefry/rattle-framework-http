@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-//! The two ways bytes come and go: a network connection, or memory in tests.
+//! The ways bytes come and go: a network connection, another kind of connection
+//! such as an encrypted one, or memory in tests.
 
 use std::io::{self, Read, Write};
+use std::mem::ManuallyDrop;
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,8 +24,88 @@ pub struct Wire {
 enum End {
     /// A network connection, with the moment by which reads must be done.
     Net(TcpStream, Option<Moment>),
+    /// Another kind of connection.
+    Other(Held),
     /// Bytes to read, and where to put what is written.
     Memory(Vec<u8>, Arc<Mutex<Vec<u8>>>),
+}
+
+/// Another kind of connection, such as an encrypted one. [`Wire::over`] makes a
+/// [`Wire`] of it, and then everything works with it that works with a network
+/// connection, such as a server.
+///
+/// The clauses say that no method panics, whoever writes it, and the compiler
+/// proves it for each `impl`. They leave no room for other marks, so an `impl` has
+/// to be in a crate whose root has neither `#![never_panics]` nor
+/// `#![dialect(Rust)]`. The root can have `mod all; pub use all::*;`, and the
+/// module the dialect. Write `#[never_panics]` on the other functions there.
+pub trait Channel: Send {
+    /// Read some bytes into `out`, and say how many. Zero means the end.
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize>
+        spec { λ run. partial (λ _ _ _. all_but panics) (λ _ _ _. ⊤) run (λ _ _ _ _. ⊤) };
+
+    /// Send all of `bytes` now.
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()>
+        spec { λ run. partial (λ _ _ _. all_but panics) (λ _ _ _. ⊤) run (λ _ _ _ _. ⊤) };
+
+    /// Another handle on the same connection, for writing. One thread can write
+    /// while another reads.
+    fn writer(&self) -> io::Result<Wire>
+        spec { λ run. partial (λ _ _. all_but panics) (λ _ _. ⊤) run (λ _ _ _. ⊤) };
+
+    /// Fail reads after `wait` from now, however slowly bytes trickle in.
+    fn finish_within(&mut self, wait: Duration)
+        spec { λ run. partial (λ _ _ _. all_but panics) (λ _ _ _. ⊤) run (λ _ _ _ _. ⊤) };
+
+    /// Fail a read that waits longer than `wait`.
+    fn idle_at_most(&mut self, wait: Duration) -> io::Result<()>
+        spec { λ run. partial (λ _ _ _. all_but panics) (λ _ _ _. ⊤) run (λ _ _ _ _. ⊤) };
+
+    /// Say that nothing more will be written. The other side can go on sending.
+    fn finish(&self)
+        spec { λ run. partial (λ _ _. all_but panics) (λ _ _. ⊤) run (λ _ _ _. ⊤) };
+
+    /// Close both ways at once, so a blocked read wakes up.
+    fn close(&self)
+        spec { λ run. partial (λ _ _. all_but panics) (λ _ _. ⊤) run (λ _ _ _. ⊤) };
+
+    /// Let go of this handle. An empty body does it, by dropping `self`.
+    fn end(self: Box<Self>)
+        spec { λ run. partial (λ _ _. all_but panics) (λ _ _. ⊤) run (λ _ _ _. ⊤) };
+}
+
+/// Holds a [`Channel`], and ends it when it is dropped. It is there until then.
+///
+/// The compiler would otherwise drop the `dyn`, and no clause says that this can't
+/// panic.
+struct Held(ManuallyDrop<Option<Box<dyn Channel + Drop>>>);
+
+impl Held {
+    fn new(channel: Box<dyn Channel + Drop>) -> Held {
+        Held(ManuallyDrop::new(Some(channel)))
+    }
+
+    fn get(&self) -> io::Result<&(dyn Channel + Drop)> {
+        match &*self.0 {
+            Some(channel) => Ok(&**channel),
+            None => Err(io::ErrorKind::NotConnected.into()),
+        }
+    }
+
+    fn get_mut(&mut self) -> io::Result<&mut (dyn Channel + Drop)> {
+        match &mut *self.0 {
+            Some(channel) => Ok(&mut **channel),
+            None => Err(io::ErrorKind::NotConnected.into()),
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if let Some(channel) = self.0.take() {
+            channel.end();
+        }
+    }
 }
 
 impl Wire {
@@ -44,6 +126,11 @@ impl Wire {
         Ok(Wire::new(stream))
     }
 
+    /// Another kind of connection.
+    pub fn over(channel: Box<dyn Channel + Drop>) -> Wire {
+        Wire { end: End::Other(Held::new(channel)) }
+    }
+
     /// Reads `input` and then ends, and keeps what is written, for tests.
     pub fn memory(input: impl Into<Vec<u8>>) -> Wire {
         Wire { end: End::Memory(input.into(), Arc::new(Mutex::new(Vec::new()))) }
@@ -53,7 +140,7 @@ impl Wire {
     /// it.
     pub fn written(&self) -> Vec<u8> {
         match &self.end {
-            End::Net(..) => Vec::new(),
+            End::Net(..) | End::Other(_) => Vec::new(),
             End::Memory(_, written) => written.lock().clone(),
         }
     }
@@ -63,6 +150,7 @@ impl Wire {
         Ok(Wire {
             end: match &self.end {
                 End::Net(stream, _) => End::Net(stream.try_clone()?, None),
+                End::Other(held) => return held.get()?.writer(),
                 End::Memory(_, written) => End::Memory(Vec::new(), Arc::clone(written)),
             },
         })
@@ -70,32 +158,57 @@ impl Wire {
 
     /// Fail reads after `wait` from now, however slowly bytes trickle in.
     pub fn finish_within(&mut self, wait: Duration) {
-        if let End::Net(_, ends) = &mut self.end {
-            *ends = Some(Moment::now().after(wait));
+        match &mut self.end {
+            End::Net(_, ends) => *ends = Some(Moment::now().after(wait)),
+            End::Other(held) => {
+                if let Ok(channel) = held.get_mut() {
+                    channel.finish_within(wait);
+                }
+            }
+            End::Memory(..) => {}
         }
     }
 
     /// Fail a read that waits longer than `wait`.
     pub fn idle_at_most(&mut self, wait: Duration) -> io::Result<()> {
-        if let End::Net(stream, ends) = &mut self.end {
-            *ends = None;
-            stream.set_read_timeout(Some(wait))?;
+        match &mut self.end {
+            End::Net(stream, ends) => {
+                *ends = None;
+                stream.set_read_timeout(Some(wait))
+            }
+            End::Other(held) => held.get_mut()?.idle_at_most(wait),
+            End::Memory(..) => Ok(()),
         }
-        Ok(())
     }
 
     /// Close both ways at once, so a blocked read wakes up.
     pub fn close(&self) {
-        if let End::Net(stream, _) = &self.end {
-            let _ = stream.shutdown(Shutdown::Both);
+        match &self.end {
+            End::Net(stream, _) => {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+            End::Other(held) => {
+                if let Ok(channel) = held.get() {
+                    channel.close();
+                }
+            }
+            End::Memory(..) => {}
         }
     }
 
     /// Say that nothing more will be written. What was written still arrives,
     /// and the other side can go on sending.
     pub fn finish(&self) {
-        if let End::Net(stream, _) = &self.end {
-            let _ = stream.shutdown(Shutdown::Write);
+        match &self.end {
+            End::Net(stream, _) => {
+                let _ = stream.shutdown(Shutdown::Write);
+            }
+            End::Other(held) => {
+                if let Ok(channel) = held.get() {
+                    channel.finish();
+                }
+            }
+            End::Memory(..) => {}
         }
     }
 
@@ -111,6 +224,7 @@ impl Wire {
                 stream.set_read_timeout(Some(left))?;
                 stream.read(out)
             }
+            End::Other(held) => held.get_mut()?.read(out),
             End::Memory(bytes, _) => {
                 let mut count = 0usize;
                 for (slot, byte) in out.iter_mut().zip(bytes.iter()) {
@@ -127,6 +241,7 @@ impl Wire {
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         match &mut self.end {
             End::Net(stream, _) => stream.write_all(bytes),
+            End::Other(held) => held.get_mut()?.write(bytes),
             End::Memory(_, written) => {
                 written.lock().extend_from_slice(bytes);
                 Ok(())
@@ -153,6 +268,14 @@ fn reach(addresses: &[SocketAddr], limit: Duration) -> Result<TcpStream, Error> 
         }
     }
     Err(last)
+}
+
+/// Turns a connection that somebody has just opened into the one to talk over,
+/// such as an encrypted one. A server asks for this on the connection's own
+/// thread, so it may take a while.
+pub trait Accept: Send + Sync {
+    /// What to talk over in place of `wire`. An error closes the connection.
+    fn accept(&self, wire: Wire) -> io::Result<Wire>;
 }
 
 /// What carries bytes both ways. Implement it to talk over something other

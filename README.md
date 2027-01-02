@@ -95,6 +95,8 @@ It answers one visitor at a time, to keep the example short. For a real server, 
 | `SetCookie`, `parse_cookies` | Creates and reads cookies. New cookies are secure by default |
 | `ChunkWriter` | Sends a response in parts |
 | `Wire`, `Buffered` | A connection, and a reader for it. In tests, the connection can be a piece of memory |
+| `Channel`, `Wire::over` | The trait for another kind of connection that a server can use like a network connection. The compiler proves that no implementation panics |
+| `Accept` | What a server asks to turn a new connection into an encrypted one |
 | `Transport` | The trait to implement for another kind of connection, such as the encrypted one of [rattle-framework-tls](https://github.com/jtrefry/rattle-framework-tls). Use it with `Client::send_over` |
 
 The names follow Rust's [`http`](https://docs.rs/http) and [`hyper`](https://docs.rs/hyper). The locks, threads and clocks of [rattle-framework-base](https://github.com/jtrefry/rattle-framework-base) are available here under the same names.
