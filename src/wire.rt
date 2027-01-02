@@ -35,10 +35,17 @@ enum End {
 /// connection, such as a server.
 ///
 /// The clauses say that no method panics, whoever writes it, and the compiler
-/// proves it for each `impl`. They leave no room for other marks, so an `impl` has
-/// to be in a crate whose root has neither `#![never_panics]` nor
-/// `#![dialect(Rust)]`. The root can have `mod all; pub use all::*;`, and the
-/// module the dialect. Write `#[never_panics]` on the other functions there.
+/// proves it for each `impl`. They leave no room for other marks, which has two
+/// consequences:
+///
+/// - An `impl` has to be in a crate whose root has neither `#![never_panics]` nor
+///   `#![dialect(Rust)]`. The root can have `mod all; pub use all::*;`, and the
+///   module the dialect. Write `#[never_panics]` on the other functions there.
+/// - A method can't say `#[unconfined]`, so it can't talk to the network itself.
+///   Write the work as an `impl` of a private trait of your own, with both marks,
+///   and implement `Channel` for a generic struct that holds such a type. A ghost
+///   field of that struct says that the work never panics. `src/server.rt` in
+///   `rattle-framework-tls` does this.
 pub trait Channel: Send {
     /// Read some bytes into `out`, and say how many. Zero means the end.
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize>
@@ -289,9 +296,12 @@ fn reach(addresses: &[SocketAddr], limit: Duration) -> Result<TcpStream, Error> 
 /// Turns a connection that somebody has just opened into the one to talk over,
 /// such as an encrypted one. A server asks for this on the connection's own
 /// thread, so it may take a while.
+///
+/// As with [`Channel`], the compiler proves of each `impl` that it can't panic.
 pub trait Accept: Send + Sync {
     /// What to talk over in place of `wire`. An error closes the connection.
-    fn accept(&self, wire: Wire) -> io::Result<Wire>;
+    fn accept(&self, wire: Wire) -> io::Result<Wire>
+        spec { λ run. partial (λ _ _ _. all_but panics) (λ _ _ _. ⊤) run (λ _ _ _ _. ⊤) };
 }
 
 /// What carries bytes both ways. Implement it to talk over something other
