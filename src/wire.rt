@@ -196,6 +196,22 @@ impl Wire {
         }
     }
 
+    /// Close both ways at once, after `last` if there is room for it. This never
+    /// waits, not even for a client that reads nothing.
+    pub fn close_after(&self, last: &[u8]) {
+        match &self.end {
+            End::Net(stream, _) => {
+                if stream.set_nonblocking(true).is_ok() {
+                    let mut stream: &TcpStream = stream;
+                    let _ = stream.write(last);
+                }
+            }
+            End::Other(_) => {}
+            End::Memory(_, written) => written.lock().extend_from_slice(last),
+        }
+        self.close();
+    }
+
     /// Say that nothing more will be written. What was written still arrives,
     /// and the other side can go on sending.
     pub fn finish(&self) {
@@ -322,6 +338,32 @@ mod tests {
         }
         assert!(matches!(reach(&[closed, closed], limit), Err(Error::Io(_))));
         assert!(reach(&[], limit).is_err());
+    }
+
+    #[test]
+    fn closes_after_a_last_word_and_without_waiting() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let open = || (Wire::new(TcpStream::connect(address).unwrap()), listener.accept().unwrap().0);
+
+        let (wire, mut other) = open();
+        wire.close_after(b"bye");
+        let mut all = Vec::new();
+        other.read_to_end(&mut all).unwrap();
+        assert_eq!(all, b"bye");
+
+        // The other side reads nothing, and there is no room for one more byte.
+        let (mut wire, other) = open();
+        let closer = wire.writer().unwrap();
+        let writing = std::thread::spawn(move || wire.write(&vec![0; 64 << 20]));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!writing.is_finished());
+        let started = Moment::now();
+        closer.close_after(b"bye");
+        assert!(started.elapsed() < Duration::from_secs(1));
+        // This also ends the write that waited.
+        assert!(writing.join().unwrap().is_err());
+        drop(other);
     }
 
     #[test]
